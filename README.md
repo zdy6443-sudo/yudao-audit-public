@@ -34,6 +34,8 @@
 
 ## 1. 快速开始
 
+> **第一次用？先看 [QUICKSTART.md](QUICKSTART.md)** —— 5 分钟版，只讲最短路径。本节是完整说明。
+
 ### 1.0 三步跑起来（源码版，推荐）
 
 源码版是主路径：**零第三方依赖**，只需 Python 3.8+，判定逻辑全部可见可改。三步：
@@ -121,8 +123,8 @@ python audit.py --no-baseline            # 本轮不做趋势对比
 ```json
 "target": {
   "base_url": "http://your-domain.example.com:8991",
-  "username": "__anon_probe__",       // 占位账号，登录必然失败
-  "password": "__anon_probe__"
+  "username": "__anon_probe__",       // 占位账号，工具据此走匿名态、不发登录请求
+  "password": ""                      // 占位账号密码留空即可（见 config.minimal.json）
 },
 "scan": {
   "continue_without_login": true,     // 登录失败后不退出，继续匿名检查
