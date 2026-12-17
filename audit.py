@@ -114,7 +114,7 @@ class Context:
 def banner():
     print("=" * 62)
     print(" API 安全审计工具  v%s" % VERSION)
-    print(" 配置驱动 / 低并发 / 断点续跑 / 13 模块（1 个可选） / 核心零第三方依赖")
+    print(" 配置驱动 / 低并发 / 断点续跑 / 14 模块（默认 12 + 1 需双账号 + 1 可选） / 核心零第三方依赖")
     print(" profile=yudao 适配芋道二创；profile=generic 适配任意带 Swagger 的平台")
     print("=" * 62)
 

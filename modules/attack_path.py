@@ -319,7 +319,7 @@ class AttackPathModule(BaseModule):
                 "\n".join("- `%s / %s` → code=%s 登录成功" % (x["username"], x["password"], x["code"])
                           for x in wp["hits"]),
                 "攻击者可直接获得管理员权限，是入侵事件的实际入口。",
-                "1. 强制高复杂度密码并定期轮换，禁止 Tpson/公司名同族密码。\n"
+                "1. 强制高复杂度密码并定期轮换，禁止公司名/业务名同族密码。\n"
                 "2. 后台加失败锁定 + 图形验证码。\n"
                 "3. 首登强制改密，接入统一身份认证。",
                 category="认证", target=self.cfg.get("target.login_path") or "",

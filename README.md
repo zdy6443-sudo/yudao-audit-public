@@ -24,7 +24,7 @@
 
 | 视角 | 需要的输入 | 能覆盖什么 | 适用场景 |
 |---|---|---|---|
-| **认证灰盒** | 管理员账号密码或 token | 全部 12 个模块，含越权、注入、会话安全 | 常规上线前审计、版本间回归 |
+| **认证灰盒** | 管理员账号密码或 token | 默认 12 个模块，含越权、注入、会话安全；另可开启跨企业越权（`cross_account`）与可选 `schema_fuzz`，共 14 个 | 常规上线前审计、版本间回归 |
 | **匿名黑盒** | 只要 IP 和端口 | 弱口令、RPC 匿名暴露、路径穿越、短信轰炸、用户名枚举、配置基线、nuclei 未授权面 | 模拟真实外部攻击者；手上没有账号时 |
 | **写入验证** | 账号 + 测试前基线快照 | 在认证灰盒之上真实上传/写入，把「疑似」变成「确凿」 | 需要危害闭环、研发愿意配合重建环境 |
 
@@ -166,7 +166,7 @@ python audit.py --no-baseline            # 本轮不做趋势对比
 
 ```
 D:\yudao-audit\
-├── audit.py                    启动入口（13 个模块注册 / 熔断冷却 / 断点续跑）
+├── audit.py                    启动入口（14 个模块注册 / 熔断冷却 / 断点续跑）
 ├── config.json                 你的配置（含账号密码，勿外传）
 ├── config.minimal.json         ★ 最小配置：复制改 base_url 即可跑（推荐起点）
 ├── config.example.json         带全部字段说明的芋道配置模板
@@ -201,7 +201,7 @@ D:\yudao-audit\
 ├── tests\
 │   ├── mock_server.py          本地 mock 芋道平台（含可复现漏洞，仅自测）
 │   ├── config.mock.json        基础自测配置
-│   ├── config.mock_full.json   ★ 全 12 模块自测配置
+│   ├── config.mock_full.json   ★ 默认 12 模块自测配置
 │   ├── mock_generic_server.py  本地 mock 非芋道平台
 │   ├── config.generic.json     非芋道自测配置
 │   └── nuclei_templates/       自测用 nuclei 命中模板
@@ -254,7 +254,7 @@ D:\yudao-audit\
 | `api_limit` | 限制探测条数，`0` 为全量 | `0` |
 | `js_dir` | 前端 JS 目录，用于硬编码密钥扫描；留空跳过 | 空 |
 | `probe_prefix` / `probe_mobile_prefix` | 探针账号前缀 / 手机号前缀 | `yaprobe` / `139` |
-| `modules` | 要执行的模块列表（见第 4 节，共 12 个） | 全部 12 个 |
+| `modules` | 要执行的模块列表（见第 4 节，共 14 个） | 默认 12 个（跨企业越权与可选依赖模块需按需开启） |
 | `bruteforce_count` | 登录失败测试次数 | `6` |
 | `sort_injection_sample` | 排序注入抽样条数 | `30` |
 | `ssrf_paths` | SSRF 探测接口；留空用内置芋道清单 | 空 |
@@ -346,14 +346,16 @@ D:\yudao-audit\
   python -m pip install schemathesis
   python audit.py --check     # 那行应变成「已启用 schemathesis x.x.x」
   ```
-  没装也不会出错：模块自动跳过并在报告「未覆盖能力」写明原因，其余 12 个模块照常跑。
+  没装也不会出错：模块自动跳过并在报告「未覆盖能力」写明原因，其余模块照常跑。
 - **安全边界**：schemathesis 会真实发请求，默认 `allow_write_methods=false` 只测安全方法；共享/接近生产的环境务必保持关闭。
 
 > `swagger_cases` 那个读 OpenAPI 文档、自动生成用例的模块**不是**可选依赖——它是纯标准库实现，下载项目即用，别和这里的 `schema_fuzz` 搞混。
 
 ---
 
-## 4. 十三个模块分别测什么
+## 4. 十四个模块分别测什么
+
+共 14 个模块：默认配置启用 12 个，`cross_account`（需两个不同企业账号）与 `schema_fuzz`（可选依赖，需装 schemathesis）按需开启。
 
 | 模块 | 测试内容 | 产出发现 |
 |---|---|---|
@@ -361,9 +363,10 @@ D:\yudao-audit\
 | `auth` | 注册验证码绕过、弱密码注册、登录失败锁定 | AUTH-01 / AUTH-02 |
 | `api_discovery` | ★ 从前端 JS 主动提取接口路径，动态扩充接口面 | DISC-01 |
 | `swagger_cases` | ★ 读 Swagger/OpenAPI 生成结构化用例：方法、路径、参数、请求体 | SWG-01 |
-| `api_probe` | 接口 admin/匿名三态探测、匿名取证、排序字段 SQL 注入、SSRF | API-01 ～ API-03 |
+| `api_probe` | 接口 admin/匿名三态探测、匿名取证、排序字段 SQL 注入、SSRF | API-01 ～ API-04 |
 | `method_auth` | ★ 同路径 GET/POST/PUT/DELETE/PATCH 多方法探测，找「GET 拦截但写方法放行」 | AUTH-03 |
 | `idor` | ★ 双探针账号交叉读他人资源 + 切换 tenant-id 越权，自动清理账号 | IDOR-01 / IDOR-02 |
+| `cross_account` | ★ 两个不同企业账号交叉访问，验证跨企业越权（需配账号 B） | IDOR-01 |
 | `param_fuzz` | ★ SQL 注入 / XSS / 命令注入 / 路径遍历 / SSTI，带 baseline 误报抑制 | FUZZ-01 ～ |
 | `session_security` | ★ JWT 载荷与算法、登出后 token/Cookie 失效、并发登录、CSRF（需配 `session.csrf_path`） | SESS-01 ～ SESS-04 |
 | `storage` | 桶匿名列举/下载/写入边界、预签名三态越权、扩展名放行、有效期 | STOR-01 ～ STOR-03 |
@@ -416,7 +419,7 @@ D:\yudao-audit\
 
 对应新增单测在 `tests/test_judge.py` 的 `[6]`（现 26/26 通过）。
 
-**能力边界**：这 12 个内置模块覆盖了「配置基线 + 认证 + 接口面 + 鉴权 + 越权 + 注入 + 会话 + 对象存储 + 已知漏洞 + 真实攻击路径复现」，足以支撑上线前的常规安全测试。它仍不替代完整的人工渗透——业务逻辑漏洞（支付金额篡改、审批流绕过）、完整利用链（盲注逐字符提取、二阶注入）、需要 DNS 回调或目标出网可达的盲打场景（OOB 目前只支持 HTTP 回调，且要求目标能回连扫描机，见 9.7）、多步骤有状态流程（加购物车→下单→支付）都不在自动覆盖范围内。
+**能力边界**：这 14 个模块（默认启用 12 个）覆盖了「配置基线 + 认证 + 接口面 + 鉴权 + 越权 + 注入 + 会话 + 对象存储 + 已知漏洞 + 真实攻击路径复现」，足以支撑上线前的常规安全测试。它仍不替代完整的人工渗透——业务逻辑漏洞（支付金额篡改、审批流绕过）、完整利用链（盲注逐字符提取、二阶注入）、需要 DNS 回调或目标出网可达的盲打场景（OOB 目前只支持 HTTP 回调，且要求目标能回连扫描机，见 9.7）、多步骤有状态流程（加购物车→下单→支付）都不在自动覆盖范围内。
 
 ### 写入验证模式（scan.write_mode）
 
@@ -682,7 +685,7 @@ python audit.py --config tests/config.oob.json   # 终端 2，输出目录 tests
 
 ## 10. 框架自测（可选）
 
-项目自带一个本地 mock 芋道平台，刻意植入了多处漏洞，用于验证全部 12 个模块能否正确检测，不碰任何真实目标：
+项目自带一个本地 mock 芋道平台，刻意植入了多处漏洞，用于验证默认 12 个模块能否正确检测，不碰任何真实目标：
 
 ```bash
 # 终端 1：启动 mock 服务
@@ -692,7 +695,7 @@ python tests/mock_server.py
 python audit.py --config tests/config.mock_full.json
 ```
 
-预期结果：约 225 次请求，生成 16 项发现，覆盖全部 12 个内置模块：
+预期结果：约 225 次请求，生成 16 项发现，覆盖默认 12 个内置模块：
 
 - `api_discovery` 从前端 JS 发现 8 条路径
 - `swagger_cases` 从 OpenAPI v3 文档解析出 5 条用例（含方法/参数/请求体 `$ref`）

@@ -68,4 +68,4 @@ macOS / Linux 把第 1 步的 `copy` 换成 `cp`，Python 命令换成 `python3`
 
 ## 更多
 
-字段含义、13 个模块分别测什么、换平台适配、安全边界与自测方法，见 [README.md](README.md)。
+字段含义、14 个模块分别测什么、换平台适配、安全边界与自测方法，见 [README.md](README.md)。
