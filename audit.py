@@ -1,0 +1,361 @@
+# -*- coding: utf-8 -*-
+"""
+芋道（yudao）二创平台通用安全审计工具
+用法：
+    python audit.py                      # 使用 config.json
+    python audit.py --config other.json  # 指定配置
+    python audit.py --check              # 只校验配置，不发包
+零第三方依赖，仅用 Python 标准库。
+"""
+import argparse, json, os, sys, time, traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from core.config import Config, ROOT
+from core.client import Client
+from core.findings import FindingStore, Finding
+from core import trend
+from core.evidence import Evidence
+from modules.web_basics import WebBasicsModule
+from modules.auth import AuthModule
+from modules.api_probe import ApiProbeModule
+from modules.storage import StorageModule
+from modules.nuclei_scan import NucleiModule
+from modules.api_discovery import ApiDiscoveryModule
+from modules.swagger_cases import SwaggerCasesModule
+from modules.method_auth import MethodAuthModule
+from modules.idor import IDORModule
+from modules.param_fuzz import ParamFuzzModule
+from modules.session_security import SessionSecurityModule
+from modules.cross_account import CrossAccountModule
+from modules.attack_path import AttackPathModule
+from modules.schema_fuzz import SchemaFuzzModule
+
+MODULES = {
+    "web_basics": WebBasicsModule,
+    "auth": AuthModule,
+    "api_probe": ApiProbeModule,
+    "api_discovery": ApiDiscoveryModule,
+    "swagger_cases": SwaggerCasesModule,
+    "method_auth": MethodAuthModule,
+    "idor": IDORModule,
+    "cross_account": CrossAccountModule,
+    "param_fuzz": ParamFuzzModule,
+    "session_security": SessionSecurityModule,
+    "storage": StorageModule,
+    "nuclei": NucleiModule,
+    "attack_path": AttackPathModule,
+    "schema_fuzz": SchemaFuzzModule,
+}
+
+
+class Context:
+    def __init__(self, cfg, client, result_path):
+        self.cfg = cfg
+        self.client = client
+        self.result_path = result_path
+        self.findings = FindingStore()
+        self.safe_items = []
+        self.cleanup = {}
+        self.result = {}
+        self.write_changes = []
+
+    def record_write(self, module, action, target, detail="", cleanup="待处理"):
+        """登记一次真实写入操作，供报告生成「写入验证与环境变更」清单。
+
+        action 建议取值：PUT_FILE / REGISTER_USER / DELETE_USER / SEND_SMS / UPDATE_DATA / OTHER。
+        cleanup 填写清理状态，例如「已删除并回查 404」或「未清理，需开发回滚」。
+        """
+        entry = {
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "module": module,
+            "action": action,
+            "target": str(target)[:300],
+            "detail": str(detail)[:500],
+            "cleanup": cleanup,
+        }
+        self.write_changes.append(entry)
+        return entry
+
+    def load(self):
+        self._base_requests = 0
+        if os.path.exists(self.result_path):
+            try:
+                self.result = json.load(open(self.result_path, encoding="utf-8"))
+                self._base_requests = int(self.result.get("meta", {}).get("requests") or 0)
+                for f in self.result.get("findings", []):
+                    self.findings.add(Finding.from_dict(f))
+                self.safe_items = list(self.result.get("safe_items") or [])
+                self.cleanup = dict(self.result.get("cleanup") or {})
+                self.write_changes = list(self.result.get("write_changes") or [])
+                print("  已加载历史结果，中断项将跳过（断点续跑）")
+            except Exception as e:
+                self.result = {}
+                print("  历史结果读取失败，重新开始:", str(e)[:80])
+        self.result.setdefault("meta", {})
+        m = self.result["meta"]
+        m.setdefault("target", self.cfg.base_url)
+        m.setdefault("start", time.strftime("%Y-%m-%d %H:%M:%S"))
+        m.setdefault("modules", ",".join(self.cfg.get("scan.modules") or []))
+        m.setdefault("profile", self.cfg.profile)
+        m.setdefault("nature", self.cfg.get("output.nature") or "授权安全测试（测试环境）")
+        m.setdefault("write_mode", bool(self.cfg.get("scan.write_mode")))
+
+    def save(self):
+        self.result["meta"]["requests"] = self._base_requests + self.client.requests_sent
+        self.result["meta"]["write_mode"] = bool(self.cfg.get("scan.write_mode"))
+        self.result["safe_items"] = self.safe_items
+        self.result["cleanup"] = self.cleanup
+        self.result["write_changes"] = self.write_changes
+        self.result["findings"] = [f.to_dict() for f in self.findings.items]
+        self.client.save_result(self.result_path, self.result)
+
+
+def banner():
+    print("=" * 62)
+    print(" API 安全审计工具  v2.2")
+    print(" 配置驱动 / 低并发 / 断点续跑 / 13 模块（1 个可选） / 核心零第三方依赖")
+    print(" profile=yudao 适配芋道二创；profile=generic 适配任意带 Swagger 的平台")
+    print("=" * 62)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="API 安全审计工具（芋道 / 通用 Swagger 平台）")
+    ap.add_argument("--config", default=None, help="配置文件路径（默认 config.json）")
+    ap.add_argument("--check", action="store_true", help="只校验配置，不发包")
+    ap.add_argument("--baseline", default=None,
+                    help="趋势基线 result/json 文件；默认自动取 history 最新一轮")
+    ap.add_argument("--no-baseline", action="store_true",
+                    help="本轮不做趋势对比（覆盖 output.baseline_auto）")
+    args = ap.parse_args()
+
+    banner()
+    cfg = Config(args.config)
+    print("  配置文件:", cfg.path)
+    errs = cfg.validate()
+    if errs:
+        print("\n[配置错误]")
+        for e in errs:
+            print("  -", e)
+        print("\n请修改配置文件后重试。可参考 config.example.json")
+        return 2
+    print("\n  配置摘要:")
+    summary = cfg.summary()
+    # 摘要要反映"本轮实际怎么跑"，命令行参数优先于配置，否则屏幕上写的和真正执行的对不上。
+    if args.no_baseline:
+        summary["趋势基线"] = "关闭（--no-baseline）"
+    elif args.baseline:
+        summary["趋势基线"] = "命令行 --baseline：%s" % args.baseline
+    for k, v in summary.items():
+        print("    %-12s %s" % (k, v))
+
+    # 可选依赖：让"哪些增强能力本轮缺席"在开跑前就可见，
+    # 而不是等到报告里发现某个模块没结果才去猜。
+    from core.optional import lines as optional_lines, probe as optional_probe
+    opt_rows = optional_lines()
+    if opt_rows:
+        print("\n  可选依赖（未安装的能力会自动跳过并在报告中说明）:")
+        for row in opt_rows:
+            print("    " + row)
+
+    if args.check:
+        print("\n[OK] 配置校验通过，未发出任何请求。")
+        return 0
+
+    safe_name = (cfg.host or "target").replace(".", "_").replace(":", "_")
+    outdir = cfg.abspath(cfg.get("output.dir") or "reports")
+    os.makedirs(outdir, exist_ok=True)
+    rfile = cfg.get("output.result_file") or os.path.join(outdir, "result_%s.json" % safe_name)
+    rfile = cfg.abspath(rfile)
+
+    # ---- 趋势基线 ----
+    # 顺序很重要：先把上一轮完整结果归档，再定位基线。否则本轮 result 一覆盖，
+    # 历史就永久丢了，趋势对比永远只能对比"配置里手写的那个文件"。
+    if cfg.get("output.keep_history", True):
+        archived = trend.archive_previous(rfile, outdir, safe_name)
+        if archived:
+            print("\n  上一轮结果已归档:", archived)
+    bfile_cfg = cfg.get("output.baseline_file") or ""
+    bpath, bsrc = trend.find_baseline(
+        explicit=args.baseline or "",
+        configured=cfg.abspath(bfile_cfg) if bfile_cfg else "",
+        outdir=outdir, host=safe_name,
+        auto=False if args.no_baseline else bool(cfg.get("output.baseline_auto", True)))
+    baseline, baseline_src = None, ""
+    if bpath:
+        if os.path.exists(bpath):
+            baseline = trend.load_findings(bpath)
+            baseline_src = bsrc
+            print("  趋势基线:", bpath)
+            print("    来源:", bsrc, "｜基线发现项:", len(baseline))
+        else:
+            print("  趋势基线文件不存在，本轮不做趋势对比:", bpath)
+
+    ctx = Context(cfg, None, rfile)
+    ctx.load()
+    client = Client(cfg)
+    ctx.client = client
+
+    # 原始报文留证：报告里的 evidence 是"描述"，这里是可直接核对的原始请求/响应。
+    ev = Evidence(
+        cfg.abspath(cfg.get("evidence.dir") or os.path.join(outdir, "_evidence")),
+        enabled=bool(cfg.get("evidence.enabled", True)),
+        max_body=int(cfg.get("evidence.max_body") or 4096),
+        max_records=int(cfg.get("evidence.max_records") or 8000),
+        reveal_secrets=bool(cfg.get("evidence.reveal_secrets")))
+    client.attach_evidence(ev)
+    client.module_tag = "preflight"   # 健康检查/登录阶段发出的请求单独归类
+
+    _ev_state = {"done": False}
+    _oob = {"o": None}      # 提前退出的路径也会调 flush_evidence，这里先占位避免未定义
+
+    def flush_evidence():
+        """落证并打印。幂等，供提前 return 与正常结束共用。
+
+        提前退出（健康检查失败/登录失败）恰恰是最需要原始报文的场景——
+        "HTTP 0 异常"到底是被拒绝、被网关 502 还是证书不对，只能看报文。
+        """
+        if _ev_state["done"]:
+            return {}
+        _ev_state["done"] = True
+        info = ev.flush()
+        if info.get("count"):
+            tail = ""
+            if info.get("failed"):
+                tail += "（其中 %d 条连接异常/未送达）" % info["failed"]
+            if info.get("dropped"):
+                tail += "，超出上限丢弃 %d 条（可调 evidence.max_records）" % info["dropped"]
+            print("\n  原始报文留证: %d 条 -> %s%s" % (info["count"], info["dir"], tail))
+        if _oob["o"] is not None:
+            p = _oob["o"].flush(info.get("dir") or os.path.join(outdir, "_evidence"))
+            if p:
+                print("  带外回证: %d 条 -> %s"
+                      % (len(_oob["o"].hits()), p))
+        return info
+
+    print("\n[1/4] 健康检查")
+    if not client.health_check():
+        print("  后端 API 不可用，未开始测试。请确认目标可达后重试。")
+        flush_evidence()
+        return 3
+
+    print("\n[2/4] 登录获取 token")
+    if cfg.get("target.token"):
+        print("  使用配置中的静态 token，跳过登录接口")
+    elif not client.login():
+        print("  登录失败，请检查账号/密码/租户 ID（或登录路径/格式/token 提取路径）。")
+        if cfg.get("target.profile") == "generic":
+            print("  提示：generic 模式可用 target.login_body / login_format / token_path 适配；")
+            print("        也可直接填 target.token 用已有令牌，或设 scan.continue_without_login=true 只跑匿名检查。")
+        if not cfg.get("scan.continue_without_login", False):
+            flush_evidence()
+            return 4
+        print("  已按配置继续：后续仅匿名/配置类检查可用，需要登录态的模块会跳过。")
+    if cfg.get("target.permission_path") and client.authed():
+        pi = client.req("GET", cfg.get("target.permission_path"), token="auto")
+        d = pi.get("json") or {}
+        roles, perms = [], []
+        for key in ("data", "result"):
+            node = d.get(key) if isinstance(d, dict) else None
+            if isinstance(node, dict):
+                roles = node.get("roles") or []
+                perms = node.get("permissions") or []
+                if roles or perms:
+                    break
+        roles = [x.get("code") if isinstance(x, dict) else x for x in roles]
+        ctx.result["identity"] = {"roles": roles, "perm_count": len(perms),
+                                  "login": "ok" if client.authed() else "anonymous"}
+        print("  登录成功；角色:", roles, "权限点:", len(perms))
+    else:
+        ctx.result["identity"] = {"roles": [], "perm_count": 0,
+                                  "login": "static_token" if cfg.get("target.token")
+                                  else ("ok" if client.authed() else "anonymous")}
+        if client.authed():
+            print("  登录成功（未配置 permission_path，跳过权限点统计）")
+        else:
+            print("  未取得登录态，后续按匿名态检查")
+    # 会话与出网通道：报告里要能看出本轮是靠 token 还是 Cookie 登录、
+    # 有没有走代理，否则复现时"为什么我这里跑不出来"根本无从下手。
+    ctx.result["identity"]["session"] = client.session_info()
+    si = client.session_info()
+    print("  会话: mode=%s / token=%s / cookies=%s%s"
+          % (si["mode"], "有" if si["token"] else "无",
+             ",".join(si["cookies"]) if si["cookies"] else "无",
+             ("  / 代理 " + si["proxy"]) if si["proxy"] else ""))
+    # 把可选依赖的实际可用情况写进结果，报告与复测对比时能看出
+    # "某个模块这次没结果"到底是目标没问题，还是依赖没装。
+    ctx.result["optional_deps"] = optional_probe()
+
+    # 带外回调通道：默认关闭。放在登录之后启动——目标不可达时没必要先占一个端口。
+    # 它把"接口返回 200 所以疑似 SSRF"这类间接判断升级成"目标真的回连了我们"。
+    from core.oob import OOB
+    oob = OOB(cfg, logger=print)
+    ctx.oob = oob
+    _oob["o"] = oob
+    oob.start()
+    ctx.result["oob"] = oob.summary()
+    ctx.save()
+
+    print("\n[3/4] 执行测试模块")
+    for name in cfg.get("scan.modules") or []:
+        cls = MODULES.get(name)
+        if not cls:
+            print("  跳过未知模块:", name)
+            continue
+        print("  --- %s ---" % name)
+        client.module_tag = name
+        try:
+            cls(ctx).run()
+        except Exception as e:
+            print("  模块 %s 异常: %s: %s" % (name, type(e).__name__, str(e)[:200]))
+            traceback.print_exc()
+            ctx.result.setdefault("module_errors", {})[name] = type(e).__name__ + ": " + str(e)[:200]
+        ctx.save()
+        if client.circuit_open:
+            # 旧版本在这里直接 break，导致一次瞬时故障后面的 8 个模块全部静默跳过。
+            # 现在只做冷却，让后续模块继续跑；真实宕机会在各自模块里体现为无结果。
+            print("  本模块触发熔断，冷却后继续执行后续模块。")
+            client.cooldown()
+    ctx.result["meta"]["circuit_events"] = client.circuit_events
+    client.module_tag = ""
+
+    # 留证落盘：放在所有模块跑完之后、生成报告之前，
+    # 这样报告里才能给出"本轮留证 N 条"以及文件位置。
+    ev_info = flush_evidence()
+    ctx.result["evidence"] = ev_info
+    # 回调计数写进结果，报告里能看出"本轮 OOB 是否真的收到过东西"——
+    # 没收到不等于没漏洞，可能只是目标出网受限，这一点必须在报告里讲清。
+    ctx.result["oob"] = oob.summary()
+    oob.stop()
+
+    print("\n[4/4] 生成报告")
+    report = cfg.get("output.report_file") or os.path.join(
+        outdir, "安全测试报告_%s_%s.md" % (cfg.host, time.strftime("%Y%m%d")))
+    report = cfg.abspath(report)
+    meta = dict(ctx.result["meta"])
+    meta["modules"] = ", ".join(cfg.get("scan.modules") or [])
+    meta["baseline_source"] = baseline_src
+    meta["evidence_max_body"] = int(cfg.get("evidence.max_body") or 4096)
+    dev_notes = list(cfg.get("output.dev_notes") or []) + list(ctx.result.get("dev_notes") or [])
+    md = ctx.findings.render(meta, ctx.safe_items, dev_notes, ctx.cleanup, baseline,
+                             write_changes=ctx.write_changes,
+                             skipped=ctx.result.get("skipped_capabilities"),
+                             evidence=ev_info,
+                             oob=ctx.result.get("oob"))
+    with open(report, "w", encoding="utf-8") as f:
+        f.write(md)
+    ctx.result["meta"]["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    ctx.save()
+
+    c = ctx.findings.counts()
+    print("\n完成。共 %d 项发现：%s" % (len(ctx.findings.items), c or "无"))
+    print("结果数据:", rfile)
+    print("报告文件:", report)
+    if ev_info.get("count"):
+        print("原始报文:", ev_info.get("jsonl") or ev_info.get("dir"))
+    print("总请求数:", client.requests_sent)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

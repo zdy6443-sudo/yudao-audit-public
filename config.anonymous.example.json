@@ -1,0 +1,80 @@
+{
+  "_说明": "只有 IP 端口、没有账号密码时的匿名黑盒测试模板。复制为 config.json，改 target.base_url 即可。用法见 README 第 1.2 节。",
+  "_定位": "模拟真实外部攻击者视角：能查弱口令、RPC 匿名暴露、路径穿越、短信轰炸、用户名枚举、配置基线、nuclei 未授权面；查不了越权/注入/会话等需要登录态的项。",
+  "_安全": "write_mode 保持 false；短信与弱口令爆破默认关闭，避免未授权的真实副作用。确认是授权测试环境后再按需开启。",
+
+  "target": {
+    "profile": "yudao",
+    "base_url": "http://your-domain.example.com:8080",
+    "_占位账号": "登录必然失败，配合 scan.continue_without_login=true 进入匿名态；不要填真实账号。",
+    "username": "__anon_probe__",
+    "password": "__anon_probe__",
+    "tenant_id": "1",
+    "tenant_header": "tenant-id",
+    "api_prefix": "/admin-api"
+  },
+
+  "scan": {
+    "_并发": "单线程 + 0.6s 间隔，对目标友好。",
+    "max_workers": 1,
+    "interval": 0.6,
+    "timeout": 8,
+    "_break_after": "匿名态下 401 很多，提高熔断阈值避免过早冷却。",
+    "break_after": 30,
+    "batch_size": 40,
+    "batch_pause": 1.0,
+    "continue_without_login": true,
+    "write_mode": false,
+    "api_list_file": "data/api_paths.default.json",
+    "api_limit": 0,
+    "_模块": "只保留匿名态能真正产出结果的模块；IDOR/param_fuzz/session_security 需要登录态，故不列入。",
+    "modules": ["web_basics", "api_discovery", "swagger_cases", "api_probe",
+                "method_auth", "storage", "nuclei", "attack_path"]
+  },
+
+  "discovery": {
+    "enabled": true,
+    "timeout": 12,
+    "max_pages": 6,
+    "swagger_paths": ["/v3/api-docs", "/v2/api-docs", "/doc.html"]
+  },
+
+  "swagger_cases": {
+    "enabled": true,
+    "doc_paths": ["/v3/api-docs", "/v2/api-docs"],
+    "timeout": 12
+  },
+
+  "method_auth": {
+    "enabled": true,
+    "sample": 12
+  },
+
+  "storage": {
+    "enabled": true
+  },
+
+  "attack_path": {
+    "enabled": true,
+    "check_traversal": true,
+    "check_weak_password": false,
+    "check_rpc": true,
+    "check_sms_bomb": false,
+    "check_user_enum": false
+  },
+
+  "nuclei": {
+    "exe_path": "D:\\nuclei\\nuclei.exe",
+    "templates_dir": "D:\\nuclei\\templates\\http\\exposures,D:\\nuclei\\templates\\http\\exposed-panels,D:\\nuclei\\templates\\http\\misconfiguration",
+    "mode": "unauth",
+    "severity": "low,medium,high,critical",
+    "concurrency": 2,
+    "rate_limit": 5,
+    "timeout": 5,
+    "max_seconds": 600
+  },
+
+  "output": {
+    "dir": "reports"
+  }
+}

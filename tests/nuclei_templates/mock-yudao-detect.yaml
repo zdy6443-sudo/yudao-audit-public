@@ -1,0 +1,16 @@
+id: mock-yudao-detect
+info:
+  name: Mock Yudao Platform Detection
+  author: framework-selftest
+  severity: info
+  description: 仅用于验证审计工具的 nuclei 集成链路，匹配本地 mock 平台的首页特征
+  tags: mock,selftest
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers:
+      - type: word
+        words:
+          - "mock yudao"
+        part: body

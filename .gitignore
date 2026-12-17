@@ -1,0 +1,56 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 测试/扫描工具运行时缓存
+.hypothesis/
+.schemathesis/
+.pytest_cache/
+
+# 本地真实配置（请使用 *.example.json 模板，模板本身入库）
+config.json
+config.*.json
+!config.example.json
+!config.generic.example.json
+!config.anonymous.example.json
+*.tmp
+.env
+# 含真实账号密码的带认证配置，一律不进版本库
+config.*.auth.json
+config.*.creds.json
+
+# 扫描产物：报告、原始数据、留证——含真实目标响应正文，绝不外发
+reports/
+_evidence/
+**/_evidence/*
+**/history/
+
+# 目标真实接口文档/用例：由扫描运行时生成，含内部接口结构，不入库
+data/api_discovered*.json
+data/api_cases_*.json
+data/api_paths.*.json
+data/baseline*.json
+data/swagger_*.json
+data/review_api_cases_*.json
+!data/api_paths.default.json
+!data/api_cases.json
+!data/api_discovered.json
+
+# 自测运行产物（本地回归输出，不入库）
+tests/out*/
+tests/*.log
+tests/*_baseline.json
+
+# 增强依赖用的虚拟环境与可选外挂二进制，体积大且各机器不同，绝不入库
+.venv/
+.venv-audit/
+venv/
+nuclei/nuclei.exe
+nuclei/templates/
+
+# IDE / 系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
