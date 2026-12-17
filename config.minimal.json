@@ -1,0 +1,31 @@
+{
+  "_用法": "复制为 config.json → 只改 target.base_url → python audit.py --check 看预检 → python audit.py 开跑。所有没写的字段都有默认值（见 config.example.json）。",
+  "_授权": "仅限你已获书面授权的系统。默认只读、不发短信、不做弱口令爆破。",
+  "_有账号": "若要做认证灰盒（覆盖越权/注入/会话）：把 username/password 换成真实测试账号，去掉 scan.continue_without_login，并把需要登录的模块加回 scan.modules（idor/param_fuzz/session_security）。",
+
+  "target": {
+    "profile": "yudao",
+    "base_url": "http://your-domain.example.com:8080",
+    "username": "__anon_probe__",
+    "password": "",
+    "tenant_id": "1"
+  },
+
+  "scan": {
+    "max_workers": 1,
+    "interval": 0.6,
+    "break_after": 30,
+    "continue_without_login": true,
+    "write_mode": false,
+    "modules": ["web_basics", "api_discovery", "swagger_cases", "api_probe",
+                "method_auth", "storage", "attack_path"]
+  },
+
+  "attack_path": {
+    "check_traversal": true,
+    "check_rpc": true,
+    "check_weak_password": false,
+    "check_sms_bomb": false,
+    "check_user_enum": false
+  }
+}

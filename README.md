@@ -34,24 +34,34 @@
 
 ## 1. 快速开始
 
-### 1.0 最快上手：exe 版（无需装 Python）
+### 1.0 三步跑起来（源码版，推荐）
 
-1. 从 `releases/` 下载 `audit-tool-v*-win64.zip`（或 GitHub Release 附件），解压到任意目录；
-2. 双击 `audit-tool.exe`（或 `run.bat`）——首次运行会**自动启动初始化向导**，依次问目标地址、平台类型、租户、是否带账号，答完自动生成 `config.json` 并**紧接着开始扫描**，无需二次启动；
-3. 以后再双击会直接沿用这份配置开始扫描；要重新配置就删除 `config.json` 再双击，或执行 `audit-tool.exe init`。报告生成在 exe 同级的 `reports/` 目录。
+源码版是主路径：**零第三方依赖**，只需 Python 3.8+，判定逻辑全部可见可改。三步：
 
-全程不用装 Python、不用配环境变量。注意事项：
-- **首次使用**建议选「不提供账号」跑匿名黑盒；确认无误后再用账号跑认证灰盒。
-- Windows Defender / 杀软可能报毒（PyInstaller 单文件通病），添加信任即可；有条件的可用 GitHub Actions 官方签名流程。
-- nuclei 不打包在 exe 里，需要时自行下载 nuclei 并在配置里指定路径（见第 10 节）。
+```bash
+# 1) 复制最小配置，只改 target.base_url（其余字段都有默认值）
+copy config.minimal.json config.json
 
-源码版用户同样可用向导：`python audit.py init` 生成配置，`python audit.py` 开始扫描。
+# 2) 启动前先看预检：确认本轮会跑/会跳过哪些模块，不发包
+python audit.py --check
+
+# 3) 开始扫描（结果和报告写入 reports/）
+python audit.py
+```
+
+不想手改配置也可以让向导问：`python audit.py init`（按提示填目标地址、平台类型、是否带账号，生成 `config.json` 后紧接着开跑）。
+
+`--check` 是本工具"检查干净"的入口：它会打印配置摘要、身份态（匿名/灰盒）、可选依赖状态，以及**每个模块本轮是执行、跳过还是空跑、为什么**。没有任何一个请求会在这一步发出。真正跑完后，报告还会单列「未覆盖能力」一节，把运行时因链路失败、熔断、文档缺失而没测到的项也写清楚——避免"以为测过了其实没跑"。
+
+> 直接用 `run.bat` 双击也行：它优先调用 Python 走源码，只有本机没装 Python 时才回退到打包 exe。
 
 ### 1.1 认证灰盒（最常见）
 
+有管理员测试账号时，用认证灰盒覆盖全部模块（含越权、注入、会话安全）。
+
 **第 1 步：改配置**
 
-复制 `config.example.json` 为 `config.json`，只改 `target` 段即可：
+在 `config.minimal.json`（或 `config.json`）基础上，把账号换成真实的测试账号，并把需要登录的模块加回来：
 
 ```json
 "target": {
@@ -59,10 +69,15 @@
   "tenant_id": "1",
   "username": "admin",
   "password": "你的密码"
+},
+"scan": {
+  "continue_without_login": false,
+  "modules": ["web_basics", "auth", "api_discovery", "swagger_cases", "api_probe",
+              "method_auth", "idor", "param_fuzz", "session_security", "storage", "attack_path"]
 }
 ```
 
-其他参数都有合理默认值，说明见第 3 节。
+其他参数都有合理默认值，说明见第 3 节。想看每个字段的含义用完整的 `config.example.json`。
 
 **第 2 步：先校验配置（不发包）**
 
@@ -70,7 +85,7 @@
 python audit.py --check
 ```
 
-确认输出的配置摘要无误，重点看「模式 / 账号 / 写入验证 / 模块」四项。
+确认输出的配置摘要无误，重点看「模式 / 账号 / 写入验证 / 模块」四项；再看模块预检里没有意外的「跳过 / 空跑」。
 
 **第 3 步：运行**
 
@@ -101,7 +116,7 @@ python audit.py --no-baseline            # 本轮不做趋势对比
 
 ### 1.2 匿名黑盒（只有 IP 端口，没有账号）
 
-复制 `config.anonymous.example.json` 为 `config.json`，改 `target.base_url` 即可。关键点：
+`config.minimal.json` 本身就是匿名黑盒模板（占位账号 + 关掉有副作用的项），复制为 `config.json` 后改 `target.base_url` 即可。关键点：
 
 ```json
 "target": {
@@ -133,18 +148,29 @@ python audit.py --no-baseline            # 本轮不做趋势对比
 
 短信一旦发出无法撤回，清单会标注需核查短信成本。详见第 4 节末「写入验证模式」。
 
+### 1.4 可选：exe 版（没装 Python 的机器）
+
+源码版才是主路径——判定逻辑可见可改，可选依赖（schemathesis）也只有 Python 环境能用。exe 只是给**没装 Python 的机器**的降级方案，扫描判定逻辑与源码完全一致：
+
+1. 下载 `audit-tool-v*-win64.zip`（或 GitHub Release 附件）解压；双击 `audit-tool.exe`（或 `run.bat`），首次运行自动进向导，答完生成 `config.json` 并紧接着开跑；
+2. 以后再双击沿用这份配置；要重配就删 `config.json` 再双击，或 `audit-tool.exe init`。
+3. 如果机器上有 Python，`run.bat` 会**优先走源码**而不是 exe，不用手动区分。
+
+注意：Windows Defender 可能报毒（PyInstaller 单文件通病），加信任即可；nuclei 和 schemathesis 不在 exe 里，需要时按第 3 节自行配置（schemathesis 需 Python 环境）。
+
 ---
 
 ## 2. 目录结构
 
 ```
 D:\yudao-audit\
-├── audit.py                    启动入口（12 个模块注册 / 熔断冷却 / 断点续跑）
+├── audit.py                    启动入口（13 个模块注册 / 熔断冷却 / 断点续跑）
 ├── config.json                 你的配置（含账号密码，勿外传）
-├── config.example.json         带说明的芋道配置模板
+├── config.minimal.json         ★ 最小配置：复制改 base_url 即可跑（推荐起点）
+├── config.example.json         带全部字段说明的芋道配置模板
 ├── config.generic.example.json 非芋道平台模板
-├── config.anonymous.example.json 只有 IP 端口时的匿名模板
-├── run.bat                     Windows 双击启动
+├── config.anonymous.example.json 只有 IP 端口时的匿名模板（更完整）
+├── run.bat                     Windows 双击启动（优先 Python 源码）
 ├── README.md
 ├── core\
 │   ├── config.py               配置加载、合并与校验
@@ -300,6 +326,28 @@ D:\yudao-audit\
 **限速说明**：nuclei 默认 25 并发 / 150 请求每秒，会直接把测试环境打挂。模块强制降到 2/5、加 `-duc` 关闭更新检查，默认还用 `-ni` 禁用 Interactsh 外联。要全量模板扫描，把 `templates_dir` 改成 `D:\nuclei\templates`，耗时相应增加。
 
 **两种模式的区别**：`unauth` 扫匿名可见面（CVE、暴露面板、目录泄露）；`auth` 用当前 token 注入全局 header，覆盖需登录才可见的模板。建议先跑 `unauth` 摸底，需要时再切 `auth`。
+
+### schema_fuzz（可选依赖，仅源码版）
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `enabled` | 是否启用 | `true`（但未装依赖会自动跳过） |
+| `schema_path` | OpenAPI 文档地址；留空自动复用 `swagger_cases` 找到的地址 | 空 |
+| `max_time` / `workers` / `phases` | 时间预算 / 并发 / 阶段 | `120` / `1` / `fuzzing` |
+| `checks` | 检查集，留空用默认 | 空 |
+| `allow_write_methods` | 是否测 POST/PUT/DELETE/PATCH；**默认只测 GET/HEAD/OPTIONS** | `false` |
+
+这是**唯一需要装第三方库的模块**（schemathesis，OpenAPI 属性测试：按 schema 生成合法/违规值，专打 `param_fuzz` 按参数名猜不到的位置）。注意两点：
+
+- **只在源码 + Python 下可用**：exe 版 `sys.executable` 指向 exe 自身，`-m schemathesis` 调不起来。装的时候必须装到**运行 `audit.py` 的同一个 Python 环境**：
+  ```bash
+  python -m pip install schemathesis
+  python audit.py --check     # 那行应变成「已启用 schemathesis x.x.x」
+  ```
+  没装也不会出错：模块自动跳过并在报告「未覆盖能力」写明原因，其余 12 个模块照常跑。
+- **安全边界**：schemathesis 会真实发请求，默认 `allow_write_methods=false` 只测安全方法；共享/接近生产的环境务必保持关闭。
+
+> `swagger_cases` 那个读 OpenAPI 文档、自动生成用例的模块**不是**可选依赖——它是纯标准库实现，下载项目即用，别和这里的 `schema_fuzz` 搞混。
 
 ---
 

@@ -14,6 +14,7 @@ config.*.json
 !config.example.json
 !config.generic.example.json
 !config.anonymous.example.json
+!config.minimal.json
 *.tmp
 .env
 # 含真实账号密码的带认证配置，一律不进版本库

@@ -122,6 +122,115 @@ def banner():
 VERSION = "2.3"
 
 
+# ── --check 启动前预检 ──────────────────────────────────────────────
+# 目标：在发出任何请求之前，就能看清本轮会跑哪些模块、哪些会跳过、为什么。
+# 全部基于配置静态推断，不发包、不登录；真实跳过项以最终报告的
+# "未覆盖能力"一节为准（那里还会包含运行时的熔断/链路失败等原因）。
+MODULE_DESC = {
+    "web_basics": "安全响应头 / CORS / 敏感路径",
+    "auth": "注册绕过 / 登录失败锁定",
+    "api_discovery": "前端 JS / Swagger 接口发现",
+    "swagger_cases": "Swagger/OpenAPI 用例生成",
+    "api_probe": "接口三态探测 / 注入 / SSRF",
+    "method_auth": "同路径多方法越权",
+    "idor": "越权读他人资源 / 切租户",
+    "cross_account": "双账号交叉越权",
+    "param_fuzz": "SQLi/XSS/命令注入 Fuzz",
+    "session_security": "JWT / 登出失效 / CSRF",
+    "storage": "对象存储 / 预签名越权",
+    "nuclei": "nuclei 已知漏洞模板（外挂）",
+    "attack_path": "真实攻击路径复现",
+    "schema_fuzz": "OpenAPI 属性测试（可选依赖）",
+}
+# 模块 -> 配置里的 enabled 开关；未列出的模块没有独立开关（由是否在 modules 里决定）
+MODULE_ENABLED_KEY = {
+    "api_discovery": "discovery.enabled",
+    "swagger_cases": "swagger_cases.enabled",
+    "method_auth": "method_auth.enabled",
+    "idor": "idor.enabled",
+    "cross_account": "cross_account.enabled",
+    "param_fuzz": "param_fuzz.enabled",
+    "session_security": "session.enabled",
+    "storage": "storage.enabled",
+    "attack_path": "attack_path.enabled",
+    "schema_fuzz": "schema_fuzz.enabled",
+}
+# 强依赖登录态的模块：匿名态下会自动跳过或空跑（与 README 1.2 口径一致）
+AUTH_REQUIRED = ("idor", "cross_account", "param_fuzz", "session_security")
+
+
+def _identity_hint(cfg):
+    """返回 (身份态描述, 是否预期有登录态)。--check 不发包，只做静态判断。"""
+    if cfg.get("target.token"):
+        return "静态 token（跳过登录接口）", True
+    if (cfg.get("target.username") or "").strip() == "__anon_probe__":
+        return "匿名黑盒（__anon_probe__，不发登录请求）", False
+    if cfg.get("target.username") and cfg.get("target.password"):
+        return "认证灰盒（账号 %s；登录能否成功需实际运行验证）" % cfg.get("target.username"), True
+    if cfg.get("scan.continue_without_login"):
+        return "匿名态（continue_without_login=true）", False
+    return "未配置可用凭据", False
+
+
+def _module_plan(cfg, authed_expected):
+    """预测每个模块本轮的执行状态，返回 (状态, 原因) 列表。"""
+    mods = cfg.get("scan.modules") or []
+    from core.optional import state as optional_state
+    sch = optional_state("schemathesis")
+    exe = cfg.abspath(cfg.get("nuclei.exe_path") or "")
+    nuclei_ok = bool(exe) and os.path.exists(exe)
+    tpl_dirs = [cfg.abspath(x.strip()) for x in
+                (cfg.get("nuclei.templates_dir") or "").split(",") if x.strip()]
+    nuclei_tpl_ok = bool(tpl_dirs) and all(os.path.isdir(d) for d in tpl_dirs)
+
+    plan = []
+    for m in mods:
+        desc = MODULE_DESC.get(m, m)
+        ekey = MODULE_ENABLED_KEY.get(m)
+        if ekey and not cfg.get(ekey, True):
+            plan.append((m, desc, "跳过", "配置关闭（%s=false）" % ekey))
+            continue
+        if m == "nuclei":
+            if not nuclei_ok:
+                plan.append((m, desc, "跳过", "未找到 nuclei.exe（自行下载后配 nuclei.exe_path）"))
+            elif not nuclei_tpl_ok:
+                plan.append((m, desc, "跳过", "nuclei 模板目录不存在（配 nuclei.templates_dir）"))
+            else:
+                plan.append((m, desc, "执行", "外挂就绪"))
+            continue
+        if m == "schema_fuzz":
+            if not sch.get("available"):
+                plan.append((m, desc, "跳过", "未安装 schemathesis（python -m pip install schemathesis）"))
+            else:
+                plan.append((m, desc, "执行", "schemathesis %s" % (sch.get("version") or "")))
+            continue
+        if m in AUTH_REQUIRED and not authed_expected:
+            plan.append((m, desc, "空跑", "需登录态；当前匿名态下会跳过或空跑"))
+            continue
+        if m == "storage" and not authed_expected:
+            plan.append((m, desc, "部分执行", "匿名边界可测；预签名越权需登录态"))
+            continue
+        plan.append((m, desc, "执行", ""))
+    return plan
+
+
+def print_check_plan(cfg):
+    """--check 专用：打印本轮模块预检。不发包。"""
+    ident, authed = _identity_hint(cfg)
+    print("\n  身份态（静态判断）: %s" % ident)
+    print("\n  ── 本轮模块预检（--check 不发包；以下为基于配置的静态预测）──")
+    stat_order = {"跳过": 0, "空跑": 1, "部分执行": 2, "执行": 3}
+    for m, desc, stat, why in sorted(_module_plan(cfg, authed),
+                                     key=lambda x: stat_order.get(x[2], 9)):
+        line = "    [%s] %-18s %s" % (stat, m, desc)
+        if why:
+            line += "\n             └─ %s" % why
+        print(line)
+    print("    ────────────────────────────────────────────────────")
+    print("    说明：运行时若遇链路失败/熔断/文档缺失，报告「未覆盖能力」会另列；")
+    print("          execute=执行 不代表一定有发现，只代表该模块本轮会真正发包。")
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="API 安全审计工具 —— 配置驱动 / 默认只读 / 七态判定。仅用于已授权系统。",
@@ -190,6 +299,7 @@ def main():
             print("    " + row)
 
     if args.check:
+        print_check_plan(cfg)
         print("\n[OK] 配置校验通过，未发出任何请求。")
         return 0
 

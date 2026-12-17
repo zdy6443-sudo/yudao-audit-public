@@ -141,7 +141,7 @@ def run(config_path=None):
     print()
     print("=" * 62)
     print(" 配置已生成: %s" % target)
-    print(" 即将开始扫描。以后直接双击 exe / run.bat 会沿用这份配置。")
+    print(" 即将开始扫描。以后运行 python audit.py / run.bat 会沿用这份配置。")
     print("=" * 62)
     print()
     return target

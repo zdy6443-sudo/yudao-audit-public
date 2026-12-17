@@ -25,7 +25,9 @@ OPTIONAL = {
         "module": "schemathesis",
         "dist": "schemathesis",
         "capability": "OpenAPI 属性测试（schema_fuzz 模块）",
-        "install": r".venv-audit\Scripts\python.exe -m pip install schemathesis",
+        # 关键：必须装到运行 audit.py 的同一个 Python 环境。exe 版 sys.executable
+        # 指向 exe 自身，-m schemathesis 调不起来，所以 exe 用不了此项。
+        "install": "python -m pip install schemathesis（装到运行 audit.py 的同一个 Python）",
     },
 }
 
