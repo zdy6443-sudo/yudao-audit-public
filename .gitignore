@@ -49,6 +49,12 @@ venv/
 nuclei/nuclei.exe
 nuclei/templates/
 
+# PyInstaller 打包产物：体积大、平台相关，发布包走 releases/ 手动分发，不入库
+build/
+dist/
+*.spec
+releases/
+
 # IDE / 系统文件
 .idea/
 .vscode/

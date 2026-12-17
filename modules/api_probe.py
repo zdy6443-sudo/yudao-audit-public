@@ -56,8 +56,10 @@ class ApiProbeModule(BaseModule):
         """构建统一计划：路径声明、风险跳过、用例数全部收敛到 Plan。"""
         plan = Plan("api_probe")
         merged = self.R.get("discovery_merged_file")
+        # merged 是运行时生成在工作目录的，用 abspath；静态清单是只读内置资产，
+        # 源码模式读仓库 data/、onefile 模式读打包资源，用 readpath。
         f = self.cfg.abspath(merged) if merged and os.path.exists(
-            self.cfg.abspath(merged)) else self.cfg.abspath(self.cfg.get("scan.api_list_file"))
+            self.cfg.abspath(merged)) else self.cfg.readpath(self.cfg.get("scan.api_list_file"))
         paths = []
         if not f or not os.path.exists(f):
             self.log("未配置静态接口清单，改用 Swagger/JS 发现的接口")

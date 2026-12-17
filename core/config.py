@@ -1,8 +1,33 @@
 # -*- coding: utf-8 -*-
 """配置加载、合并与校验。零第三方依赖。"""
-import json, os
+import json, os, sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ── 路径双模式（源码 / PyInstaller onefile）────────────────────────────
+# 源码模式：__file__ 在仓库里，ROOT = 仓库根。
+# onefile 模式：__file__ 在临时解压目录 _MEIPASS，退出即删——配置、报告、
+#   留证若写到这里会全部丢失。所以冻结时 ROOT 取 exe 所在目录（用户可写、
+#   看得见），内置只读数据（data/*.json）则打包进 _MEIPASS 用 resource_path 读。
+def _is_frozen():
+    return bool(getattr(sys, "frozen", False))
+
+
+def _detect_root():
+    if _is_frozen():
+        # exe 所在目录：用户放置 config.json、查看 reports/ 的地方
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+ROOT = _detect_root()          # 用户工作目录（可写）：config/reports/data 写入
+BUNDLE = getattr(sys, "_MEIPASS", ROOT)  # 内置只读资源目录（onefile 解压根）
+
+
+def resource_path(rel):
+    """取内置只读资源（打包进去的 data 清单）。源码模式等同 os.path.join(ROOT, rel)。"""
+    p = os.path.join(BUNDLE, rel)
+    if os.path.exists(p):
+        return p
+    return os.path.join(ROOT, rel)
 
 DEFAULTS = {
     "target": {
@@ -289,9 +314,21 @@ class Config:
         return node
 
     def abspath(self, value):
+        """可写路径：一律基于用户工作目录 ROOT（config/reports/data 落盘）。"""
         if not value:
             return ""
         return os.path.normpath(value if os.path.isabs(value) else os.path.join(ROOT, value))
+
+    def readpath(self, value):
+        """只读资源路径：工作目录优先（用户可覆盖），否则回退到打包内置资源。"""
+        if not value:
+            return ""
+        if os.path.isabs(value):
+            return os.path.normpath(value)
+        work = os.path.normpath(os.path.join(ROOT, value))
+        if os.path.exists(work):
+            return work
+        return resource_path(value)
 
     def validate(self):
         errs = []
@@ -305,8 +342,10 @@ class Config:
             errs.append("target.base_url 不能为空")
         elif not base.startswith(("http://", "https://")):
             errs.append("target.base_url 必须以 http:// 或 https:// 开头")
-        # 静态 token 与账号密码二选一；generic 允许只给 token
-        if not self.get("target.token"):
+        # 静态 token 与账号密码二选一；generic 允许只给 token。
+        # __anon_probe__ 是向导生成的"纯匿名黑盒"占位账号，此时密码允许为空。
+        anon = (self.get("target.username") or "").strip() == "__anon_probe__"
+        if not self.get("target.token") and not anon:
             if not self.get("target.username"):
                 errs.append("target.username 不能为空（或改为填 target.token 静态令牌）")
             if not self.get("target.password"):

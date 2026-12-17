@@ -113,21 +113,40 @@ class Context:
 
 def banner():
     print("=" * 62)
-    print(" API 安全审计工具  v2.2")
+    print(" API 安全审计工具  v%s" % VERSION)
     print(" 配置驱动 / 低并发 / 断点续跑 / 13 模块（1 个可选） / 核心零第三方依赖")
     print(" profile=yudao 适配芋道二创；profile=generic 适配任意带 Swagger 的平台")
     print("=" * 62)
 
 
+VERSION = "2.3"
+
+
 def main():
-    ap = argparse.ArgumentParser(description="API 安全审计工具（芋道 / 通用 Swagger 平台）")
+    ap = argparse.ArgumentParser(
+        description="API 安全审计工具 —— 配置驱动 / 默认只读 / 七态判定。仅用于已授权系统。",
+        epilog="示例：audit.py init 生成配置 → audit.py 开始扫描；audit.py --check 只校验不发包。")
+    ap.add_argument("command", nargs="?", default=None,
+                    help="可选子命令：init（交互式生成配置）")
     ap.add_argument("--config", default=None, help="配置文件路径（默认 config.json）")
     ap.add_argument("--check", action="store_true", help="只校验配置，不发包")
+    ap.add_argument("--version", action="store_true", help="显示版本号")
     ap.add_argument("--baseline", default=None,
                     help="趋势基线 result/json 文件；默认自动取 history 最新一轮")
     ap.add_argument("--no-baseline", action="store_true",
                     help="本轮不做趋势对比（覆盖 output.baseline_auto）")
     args = ap.parse_args()
+
+    if args.version:
+        print("API 安全审计工具 v%s" % VERSION)
+        return 0
+
+    if args.command == "init":
+        from core.wizard import run as wizard_run
+        wizard_run(args.config)
+        return 0
+    if args.command and args.command not in ("init",):
+        ap.error("未知命令: %s（可用: init）" % args.command)
 
     banner()
     cfg = Config(args.config)

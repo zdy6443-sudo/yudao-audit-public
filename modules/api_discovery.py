@@ -149,7 +149,8 @@ class ApiDiscoveryModule(BaseModule):
         return out
 
     def _merge_with_static(self, discovered):
-        f = self.cfg.abspath(self.cfg.get("scan.api_list_file") or "")
+        # 只读内置清单：源码模式读仓库 data/，onefile 模式读打包资源。
+        f = self.cfg.readpath(self.cfg.get("scan.api_list_file") or "")
         static = []
         if f and os.path.exists(f):
             try:
