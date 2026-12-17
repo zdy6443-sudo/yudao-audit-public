@@ -148,8 +148,20 @@ def main():
     if args.command and args.command not in ("init",):
         ap.error("未知命令: %s（可用: init）" % args.command)
 
+    # 双击 exe / 直接运行但没有任何配置时，自动进入向导，避免"报错退出"的糟糕首次体验。
+    # 仅在：无子命令 + 未显式指定 --config + 默认配置文件不存在 时才触发；
+    # 显式 --config / --check 的脚本化用法保持原行为，不打扰。
+    cfg_arg = args.config
+    if not cfg_arg and not os.path.exists(os.path.join(ROOT, "config.json")):
+        print("  未找到 config.json，先进入初始化向导（只需填写一次）。")
+        from core.wizard import run as wizard_run
+        cfg_arg = wizard_run(None)
+        if not cfg_arg:
+            print("  已取消，未生成配置。")
+            return 1
+
     banner()
-    cfg = Config(args.config)
+    cfg = Config(cfg_arg)
     print("  配置文件:", cfg.path)
     errs = cfg.validate()
     if errs:

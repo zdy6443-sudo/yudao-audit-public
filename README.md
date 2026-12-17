@@ -36,9 +36,9 @@
 
 ### 1.0 最快上手：exe 版（无需装 Python）
 
-1. 从 `releases/` 下载 `audit-tool-v*-win64.zip`，解压到任意目录；
-2. 双击 `audit-tool.exe`（或 `run.bat`）——首次运行会启动**初始化向导**，依次问目标地址、平台类型、租户、是否带账号，答完自动生成 `config.json`；
-3. 再次双击即开始扫描，报告生成在 exe 同级的 `reports/` 目录。
+1. 从 `releases/` 下载 `audit-tool-v*-win64.zip`（或 GitHub Release 附件），解压到任意目录；
+2. 双击 `audit-tool.exe`（或 `run.bat`）——首次运行会**自动启动初始化向导**，依次问目标地址、平台类型、租户、是否带账号，答完自动生成 `config.json` 并**紧接着开始扫描**，无需二次启动；
+3. 以后再双击会直接沿用这份配置开始扫描；要重新配置就删除 `config.json` 再双击，或执行 `audit-tool.exe init`。报告生成在 exe 同级的 `reports/` 目录。
 
 全程不用装 Python、不用配环境变量。注意事项：
 - **首次使用**建议选「不提供账号」跑匿名黑盒；确认无误后再用账号跑认证灰盒。
