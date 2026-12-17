@@ -257,17 +257,24 @@ def main():
     if args.command and args.command not in ("init",):
         ap.error("未知命令: %s（可用: init）" % args.command)
 
-    # 双击 exe / 直接运行但没有任何配置时，自动进入向导，避免"报错退出"的糟糕首次体验。
-    # 仅在：无子命令 + 未显式指定 --config + 默认配置文件不存在 时才触发；
-    # 显式 --config / --check 的脚本化用法保持原行为，不打扰。
+    # 直接运行但没有任何配置时，自动进入向导，避免"报错退出"的糟糕首次体验。
+    # 仅在：无子命令 + 未显式 --config + 未 --check + 默认配置文件不存在 时才触发。
+    # --check 是脚本化用法（README 主线第 2 步）：无配置时应明确报错退出，
+    # 而不是卡在交互式向导里——那会让 CI/批处理/只校验配置的场景挂死。
     cfg_arg = args.config
-    if not cfg_arg and not os.path.exists(os.path.join(ROOT, "config.json")):
+    if (not cfg_arg and not args.check
+            and not os.path.exists(os.path.join(ROOT, "config.json"))):
         print("  未找到 config.json，先进入初始化向导（只需填写一次）。")
         from core.wizard import run as wizard_run
         cfg_arg = wizard_run(None)
         if not cfg_arg:
             print("  已取消，未生成配置。")
             return 1
+    if args.check and not cfg_arg and not os.path.exists(os.path.join(ROOT, "config.json")):
+        print("[配置错误] 未找到 config.json，--check 无法校验。")
+        print("  先复制模板再校验：copy config.minimal.json config.json")
+        print("  或运行 python audit.py init 用向导生成配置。")
+        return 2
 
     banner()
     cfg = Config(cfg_arg)
