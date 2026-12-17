@@ -271,8 +271,13 @@ def main():
         return 3
 
     print("\n[2/4] 登录获取 token")
+    # 匿名占位账号（向导在"不提供账号"时写入）：本就不该发登录请求。
+    # 直接跳过，避免产生一条误导性的"登录失败"报文，也不用再看 continue_without_login。
+    _anon = (cfg.get("target.username") or "").strip() == "__anon_probe__"
     if cfg.get("target.token"):
         print("  使用配置中的静态 token，跳过登录接口")
+    elif _anon:
+        print("  匿名黑盒模式（__anon_probe__）：不发起登录，后续按未登录态检查。")
     elif not client.login():
         print("  登录失败，请检查账号/密码/租户 ID（或登录路径/格式/token 提取路径）。")
         if cfg.get("target.profile") == "generic":

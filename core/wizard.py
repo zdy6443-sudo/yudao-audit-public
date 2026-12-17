@@ -120,9 +120,13 @@ def run(config_path=None):
         cfg["target"]["username"] = username
         cfg["target"]["password"] = password
     else:
-        # 匿名模式：占位账号让登录必然失败，工具据此走纯匿名探测路径
+        # 匿名模式：占位账号让登录必然失败，工具据此走纯匿名探测路径。
+        # 关键：必须同时打开 continue_without_login，否则 preflight 在登录失败后
+        # 会直接退出（return 4），一个模块都不跑、也不出报告——用户明明选了免登录却
+        # 看到"登录失败"就是这个原因。
         cfg["target"]["username"] = "__anon_probe__"
         cfg["target"]["password"] = ""
+        cfg["scan"]["continue_without_login"] = True
     if use_nuclei:
         cfg["nuclei"] = {"exe_path": nuclei_exe}
         # 未启用 nuclei 也要把模块列表里的 nuclei 去掉，避免无谓调用
