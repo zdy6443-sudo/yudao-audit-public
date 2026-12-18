@@ -1,5 +1,7 @@
 # API 安全审计工具
 
+[English](README_EN.md) | 中文
+
 把针对单个目标的临时 Python 脚本，改造成**配置驱动、可重复使用**的安全测试框架。既适用于基于芋道（yudao / ruoyi-vue-pro）二创开发的各类管理平台（`profile=yudao`），也适用于**任何有 Swagger/OpenAPI 文档的普通系统**（`profile=generic`：Spring 自研、FastAPI、NestJS、Django 等）。
 
 **零第三方依赖**：只用 Python 标准库，无需 `pip install`。Python 3.8+ 即可。

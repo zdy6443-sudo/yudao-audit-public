@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    # Pin to 24.04: ubuntu-latest (26.04) has no Python 3.8 build in setup-python,
+    # which would make the 3.8 job fail before any test runs.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify zero third-party dependencies
+        run: |
+          # The source path must run on a bare Python: no pip install step here by design.
+          python -c "import sys; print('Python', sys.version.split()[0])"
+
+      - name: Compile all sources
+        run: python -m compileall -q audit.py core modules tests
+
+      - name: Run verdict unit tests (26 cases, zero dependencies)
+        run: python tests/test_judge.py
+
+      - name: Pre-flight check with minimal config (must not send requests)
+        run: python audit.py --config config.minimal.json --check
