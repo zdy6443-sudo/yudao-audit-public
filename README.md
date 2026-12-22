@@ -207,7 +207,7 @@ D:\yudao-audit\
 │   ├── mock_generic_server.py  本地 mock 非芋道平台
 │   ├── config.generic.json     非芋道自测配置
 │   └── nuclei_templates/       自测用 nuclei 命中模板
-└── reports\                    结果 JSON 与报告 MD（自动创建）
+└── reports\                    结果 JSON、报告 MD 与 HTML 可视化报告（自动创建）
 ```
 
 ---
@@ -297,6 +297,8 @@ D:\yudao-audit\
 | `baseline_file` | 填上次 `result_*.json` 路径，报告新增「风险趋势对比」章节；留空跳过 |
 | `dev_notes` | 自定义研发建议，格式 `[["标题","正文"],...]` |
 | `keep_result` | 是否保留结果 JSON（断点续跑依赖它） |
+| `keep_history` | 覆盖结果前先把上一轮归档到 `history/`，供多轮趋势对比，默认 `true` |
+| `html_report` | 是否同时生成单文件 HTML 可视化报告，默认 `true`；设为 `false` 关闭 |
 
 ### nuclei（可选）
 
@@ -491,7 +493,8 @@ D:\yudao-audit\
 | 文件 | 内容 |
 |---|---|
 | `reports/result_<host>.json` | 全部原始探测数据，支持断点续跑；也可作为下次的 `baseline_file` |
-| `reports/安全测试报告_<host>_<日期>.md` | 最终报告，章节见下 |
+| `reports/安全测试报告_<host>_<日期>.md` | 最终 Markdown 报告，章节见下 |
+| `reports/安全测试报告_<host>_<日期>.html` | **单文件离线 HTML 可视化报告**（与 MD 同源，给评审/汇报用） |
 | `data/api_cases.json` / `data/review_api_cases.md` | Swagger 生成的用例库与可读用例表 |
 | `data/api_discovered.json` | 静态清单 + 动态发现的合并接口路径 |
 | `reports/nuclei/` | nuclei 原始输出 |
@@ -505,6 +508,17 @@ D:\yudao-audit\
 5. **风险趋势对比**——配置了 `baseline_file` 才出现
 6. **写入验证与环境变更**——模式状态 + 逐条变更表（时间/模块/动作/目标/说明/清理状态）
 7. **测试环境恢复说明**——探针清理情况 + 给开发的重建提示
+
+### HTML 可视化报告（汇报/评审用）
+
+每轮扫描在生成 Markdown 报告的同时，自动产出**同名 `.html`**。CSS、JS、SVG 图表全部内联，**断网双击即可打开**，也支持浏览器「打印 / 导出 PDF」，无需任何外部服务或 CDN。内容包含：
+
+- **总览 KPI**：测试耗时、累计请求、覆盖接口数、执行用例数、发现数、风险加权分、测试轮次、参与模块；
+- **可视化图表**：风险等级环形图、模块请求分布、HTTP 状态码分布、七态判定分布、响应耗时（平均/P50/P95）与 HTTP 方法构成、多轮风险趋势折线（基于 `history/` 归档自动累计）；
+- **可筛选接口清单**：按 方法+路径 去重，展示所属模块、请求次数、主状态码、平均/最大耗时，支持关键词搜索与模块/状态码筛选；
+- **下钻明细**：发现项卡片（含 CVSS/CWE、证据、修复方案）、已验证安全项、未覆盖能力、模块执行明细、证据留存与环境恢复。
+
+所有数字均从本轮真实结果与脱敏留证实算，页面上显式标注计数口径（**路径数、用例数、请求数不同量纲，不可相减**；`status=0` 未送达不计为安全）。「本轮未覆盖的能力」在 HTML 中同样醒目呈现，不因视觉美化而隐藏覆盖盲区。不需要时可设 `output.html_report = false` 关闭。
 
 **断点续跑**：重跑时自动加载已有 `result_*.json`，已完成的模块与接口跳过。想从头跑，删掉该文件即可。
 

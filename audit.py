@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core.config import Config, ROOT
 from core.client import Client
 from core.findings import FindingStore, Finding
-from core import trend
+from core import trend, html_report
 from core.evidence import Evidence
 from modules.web_basics import WebBasicsModule
 from modules.auth import AuthModule
@@ -229,6 +229,55 @@ def print_check_plan(cfg):
     print("    ────────────────────────────────────────────────────")
     print("    说明：运行时若遇链路失败/熔断/文档缺失，报告「未覆盖能力」会另列；")
     print("          execute=执行 不代表一定有发现，只代表该模块本轮会真正发包。")
+
+
+def _collect_rounds(outdir, host, current):
+    """汇总 history 归档轮次 + 当前轮，给 HTML 报告画多轮趋势。只读，不写文件。"""
+    rounds = []
+    hist = os.path.join(outdir or "", "history")
+    if os.path.isdir(hist):
+        try:
+            names = sorted((n for n in os.listdir(hist) if n.endswith(".json")),
+                           key=lambda n: os.path.getmtime(os.path.join(hist, n)))
+        except Exception:
+            names = []
+        for n in names:
+            if host and host not in n:
+                continue
+            try:
+                data = json.load(open(os.path.join(hist, n), encoding="utf-8"))
+            except Exception:
+                continue
+            m = data.get("meta") or {}
+            fs = data.get("findings") or []
+            score = sum({"严重": 10, "高危": 7, "中危": 4, "低危": 2}.get(f.get("level"), 0)
+                        for f in fs)
+            end = str(m.get("end") or "")
+            rounds.append({"label": end[5:16].replace(" ", "\n") if end else n[:10],
+                           "score": score, "findings": len(fs),
+                           "requests": int(m.get("requests") or 0)})
+    fs = current.get("findings") or []
+    m = current.get("meta") or {}
+    score = sum({"严重": 10, "高危": 7, "中危": 4, "低危": 2}.get(f.get("level"), 0)
+                for f in fs)
+    rounds.append({"label": "本轮", "score": score, "findings": len(fs),
+                   "requests": int(m.get("requests") or 0)})
+    return rounds
+
+
+def _load_evidence_records(jsonl):
+    """读取已落盘的脱敏留证记录，供可视化报告做接口级聚合。只读。"""
+    out = []
+    if not jsonl or not os.path.exists(jsonl):
+        return out
+    try:
+        for line in open(jsonl, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if line:
+                out.append(json.loads(line))
+    except Exception:
+        return []
+    return out
 
 
 def main():
@@ -500,10 +549,31 @@ def main():
     ctx.result["meta"]["end"] = time.strftime("%Y-%m-%d %H:%M:%S")
     ctx.save()
 
+    # 单文件离线 HTML 可视化报告：与 Markdown 同源，数字全部来自本轮真实执行结果。
+    # 可通过 output.html_report = false 关闭；无留证记录时自动降级为基于 result 的概览。
+    html_path = ""
+    if cfg.get("output.html_report", True):
+        try:
+            html_path = os.path.splitext(report)[0] + ".html"
+            records = _load_evidence_records(ev_info.get("jsonl"))
+            rounds = _collect_rounds(outdir, safe_name, ctx.result)
+            hp = html_report.render(
+                ctx.result, records, rounds,
+                module_desc=MODULE_DESC, cfg_summary=cfg.summary(),
+                version=VERSION, report_path=html_path)
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(hp)
+        except Exception as e:
+            print("  HTML 可视化报告生成失败（不影响 Markdown 报告）: %s: %s"
+                  % (type(e).__name__, str(e)[:160]))
+            html_path = ""
+
     c = ctx.findings.counts()
     print("\n完成。共 %d 项发现：%s" % (len(ctx.findings.items), c or "无"))
     print("结果数据:", rfile)
     print("报告文件:", report)
+    if html_path:
+        print("可视化报告:", html_path)
     if ev_info.get("count"):
         print("原始报文:", ev_info.get("jsonl") or ev_info.get("dir"))
     print("总请求数:", client.requests_sent)

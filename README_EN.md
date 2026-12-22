@@ -150,8 +150,11 @@ If the target disables Swagger, save its JSON locally and point `swagger_cases.s
 Reports are written to `reports/`:
 
 - `安全测试报告_<host>_<date>.md` — human-readable report with findings, evidence, remediation
+- `安全测试报告_<host>_<date>.html` — **single-file offline visual dashboard** (same data, for briefings/reviews)
 - `result_*.json` — machine-readable results (including `skipped_capabilities` and `optional_deps`)
 - `_evidence/` — raw request/response evidence (append-only, de-duplicated)
+
+The HTML report inlines all CSS, JS and SVG charts — no CDN, no external services, works offline and prints to PDF. It shows KPI cards (duration, requests, unique endpoints, cases, findings, risk score, test rounds, modules), charts (risk levels, module load, status codes, verdict distribution, latency, multi-round trend), a searchable endpoint table, finding cards, and the untested-capabilities list. Every number is computed from real run data; counting conventions are stated on the page (paths, cases and requests are different units and must not be subtracted). Disable with `output.html_report = false`.
 
 Read the **"Untested capabilities"** section carefully: entries there mean **not verified this round**, not "the target is safe".
 

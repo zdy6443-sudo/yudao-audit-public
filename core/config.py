@@ -277,6 +277,7 @@ DEFAULTS = {
         "baseline_file": "",        # 显式指定趋势基线；留空走 baseline_auto
         "baseline_auto": True,      # 自动取 <dir>/history/ 里最新一轮做对比
         "keep_history": True,       # 覆盖 result 前先把上一轮归档到 history/
+        "html_report": True,        # 同时生成单文件离线 HTML 可视化报告
         "dev_notes": [],
     },
 }
