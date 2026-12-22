@@ -372,13 +372,15 @@ D:\yudao-audit\
 | `idor` | ★ 双探针账号交叉读他人资源 + 切换 tenant-id 越权，自动清理账号 | IDOR-01 / IDOR-02 |
 | `cross_account` | ★ 两个不同企业账号交叉访问，验证跨企业越权（需配账号 B） | IDOR-01 |
 | `param_fuzz` | ★ SQL 注入 / XSS / 命令注入 / 路径遍历 / SSTI，带 baseline 误报抑制 | FUZZ-01 ～ |
-| `session_security` | ★ JWT 载荷与算法、登出后 token/Cookie 失效、并发登录、CSRF（需配 `session.csrf_path`） | SESS-01 ～ SESS-04 |
+| `session_security` | ★ JWT 载荷与算法、HS256 弱密钥离线爆破、exp 校验、Cookie 安全属性、登出后 token/Cookie 失效、并发登录、CSRF（需配 `session.csrf_path`） | SESS-01 ～ SESS-07 |
 | `storage` | 桶匿名列举/下载/写入边界、预签名三态越权、扩展名放行、有效期 | STOR-01 ～ STOR-03 |
 | `nuclei` | 已知 CVE、暴露面板、技术指纹、错误配置（社区模板） | NUC-01 ～ |
 | `attack_path` | ★ 真实攻击路径复现：文件接口路径穿越、同族弱口令登录、RPC 内部接口匿名暴露、短信轰炸、用户名枚举 | AP-01 ～ AP-05 |
 | `schema_fuzz` | ★ **可选依赖**：用 schemathesis 按 OpenAPI schema 生成合法/违规值，检查契约违背（5xx、状态码、Content-Type、响应 schema）。违规值不看参数名，能打到 `param_fuzz` 猜不到的位置 | SF-01 ～ |
 
 `attack_path` 的检测项来自两份真实材料：第三方渗透测试报告（汉中市物联网消防）和 pet-server 入侵事件排查报告。其中**文件接口路径穿越读 `/etc/passwd`** 和**同族弱口令登录**是攻击者真实打穿的入口，原 11 个模块的 `param_fuzz` 只打 query 参数、`auth` 只测失败锁定，都覆盖不到——这个模块补的就是这两个盲点。配置段 `attack_path.*` 可逐项开关；匿名测试建议关闭 `check_sms_bomb`（会真实发短信）和 `check_weak_password` / `check_user_enum`（需要交互或易触发计数）。
+
+**离线检测器（不占模块位、零请求增量）**：`core/detectors.py` 在原始响应脱敏前做观察，只回传命中的模式名/字段名，绝不把原始正文写盘。产出 `ERR-01`（堆栈/SQL/内网 IP/绝对路径/连接串泄露，含连接串或组合命中升为高危）与 `PII-01`（敏感字段名、身份证/银行卡 Luhn/AWS AKIA；匿名命中为高危，认证态只记信息级并注明需结合数据分级判断），并为 `session_security` 提供 Set-Cookie 属性观察（`SESS-05`）。开关见 `detectors.enabled` / `detectors.error_leak` / `detectors.pii`；`session.jwt_wordlist` 可追加自定义 HS256 弱密钥字典文件（每行一条，只输出字典序号不回显密钥）。关闭证据留证也不影响离线检测。
 
 不想跑某项，从 `modules` 数组里删掉即可。例如只做基础配置和接口探测：
 
@@ -501,11 +503,11 @@ D:\yudao-audit\
 
 报告章节（**可选章节不出现时编号自动前移**）：
 
-1. **执行摘要**——等级计数、风险加权分（严重×10 / 高危×7 / 中危×4 / 低危×2）、与基线的新增/修复/仍存在概览
-2. **漏洞详情**——每条含 CVSS v3.1 向量、CWE 编号、描述、验证过程与证据、危害、修复方案
+1. **执行摘要**——等级计数、风险加权分（严重×10 / 高危×7 / 中危×4 / 低危×2）、与基线的新增/修复/仍存在/未复测概览
+2. **漏洞详情**——每条含 CVSS v3.1 向量、CWE 编号、OWASP API Top 10 编号、**置信度**（confirmed / likely / tentative）、**证据类型**（oob / reflection / timing / status / error / config）、**受影响接口表**（方法/路径/状态码/说明）、描述、验证过程与证据、危害、修复方案；同规则多接口命中会合并为一条结论并汇总影响面，不再丢掉后续命中
 3. **已验证安全项（正向结论）**——通过了的检查项，按编号去重
 4. **对研发有帮助的信息**——来自 `output.dev_notes`
-5. **风险趋势对比**——配置了 `baseline_file` 才出现
+5. **风险趋势对比**——配置了 `baseline_file` 才出现；本轮未实际执行的模块，其历史发现单列「未复测」，**不会误判为已修复**
 6. **写入验证与环境变更**——模式状态 + 逐条变更表（时间/模块/动作/目标/说明/清理状态）
 7. **测试环境恢复说明**——探针清理情况 + 给开发的重建提示
 
@@ -517,7 +519,7 @@ D:\yudao-audit\
 - **启动前预检 vs 实际执行**：与 `python audit.py --check` 同源的静态预检表格，逐模块对照「预检状态/依据」与「实际发包数/耗时」，标出符合预期与偏差（偏差常见于运行时熔断、链路失败或文档缺失；断点续跑时已完成模块不重复发包，不计为偏差）；
 - **可视化图表**：风险等级环形图、模块请求分布、HTTP 状态码分布、七态判定分布、响应耗时（平均/P50/P95）与 HTTP 方法构成、多轮风险趋势折线（基于 `history/` 归档自动累计）；
 - **可筛选接口清单**：按 方法+路径 去重，展示所属模块、请求次数、主状态码、平均/最大耗时，支持关键词搜索与模块/状态码筛选；
-- **下钻明细**：发现项卡片（含 CVSS/CWE、证据、修复方案）、已验证安全项、未覆盖能力、模块执行明细、证据留存与环境恢复。
+- **下钻明细**：发现项卡片（含 CVSS/CWE、置信度、证据类型、受影响接口表可折叠查看、证据、修复方案）、已验证安全项、未覆盖能力、模块执行明细、证据留存与环境恢复。
 
 所有数字均从本轮真实结果与脱敏留证实算，页面上显式标注计数口径（**路径数、用例数、请求数不同量纲，不可相减**；`status=0` 未送达不计为安全）。「本轮未覆盖的能力」在 HTML 中同样醒目呈现，不因视觉美化而隐藏覆盖盲区。不需要时可设 `output.html_report = false` 关闭。
 
@@ -712,19 +714,28 @@ python tests/mock_server.py
 python audit.py --config tests/config.mock_full.json
 ```
 
-预期结果：约 225 次请求，生成 16 项发现，覆盖默认 12 个内置模块：
+预期结果：约 227 次请求，生成 20 项发现（含离线检测器与会话检测新增的 4 项），覆盖默认 12 个内置模块：
 
 - `api_discovery` 从前端 JS 发现 8 条路径
 - `swagger_cases` 从 OpenAPI v3 文档解析出 5 条用例（含方法/参数/请求体 `$ref`）
 - `method_auth` 用文档声明的方法集，检出 5 处写方法匿名放行
 - `param_fuzz` 用文档真实参数名，检出 SQL 注入特征回显
 - `idor` 检出低权限账号可越权读他人资源
-- `session_security` 检出 JWT 敏感字段（SESS-02）、登出后旧凭据仍有效（SESS-03）；CSRF 需配置 `session.csrf_path` 才会判定
+- `session_security` 检出 JWT 敏感字段（SESS-02）、登出后旧凭据仍有效（SESS-03）、Cookie 属性缺失（SESS-05）、JWT HS256 弱密钥（SESS-06）；CSRF 需配置 `session.csrf_path` 才会判定
+- 离线检测器零请求增量检出详细 SQL 报错（ERR-01）与认证态身份证字段回显（PII-01，信息级）
 - `storage` 检出匿名桶与危险扩展名放行
 - `attack_path` 检出植入的弱口令、短信轰炸等路径
 - `nuclei` 该 mock 上零命中，记为安全项 S-11
 
-> 请求数会随 `data/api_cases.json` 用例库归属、mock 端是否有 Cookie 等细节小幅浮动（±几次）；发现项数量才是稳定基线。
+> 请求数会随 `data/api_cases.json` 用例库归属、mock 端是否有 Cookie 等细节小幅浮动（±几次）；发现项 ID 集合才是稳定基线。
+
+**CI golden 回归**：`.github/workflows/ci.yml` 的 `golden` job 会分别启动 mock 芋道与 generic 靶场，跑 `tests/config.mock_golden.json` 与 `tests/config.generic_golden.json`，再用 `tests/compare_expect.py` 比对 `tests/expected_mock_golden.json` / `tests/expected_generic_golden.json`（发现 ID 集合、等级分布、请求数区间、覆盖接口数、置信度字段、受影响接口条目数必须全部一致）。本地复现：
+
+```bash
+python tests/mock_server.py            # 终端 1
+python audit.py --config tests/config.mock_golden.json --no-baseline
+python tests/compare_expect.py tests/expected_mock_golden.json tests/out_mock_golden/result.json
+```
 
 同时会生成 `data/api_cases.json`（用例库）和 `data/review_api_cases.md`（用例表）。报告输出到 `reports/mock_full/`。
 

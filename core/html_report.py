@@ -720,15 +720,42 @@ def render(result, records=None, rounds=None, module_desc=None, cfg_summary=None
         for f in sorted(d["findings"], key=lambda x: (order.get(x.get("level"), 9), x.get("id", ""))):
             lv = f.get("level") or "信息级"
             col = LEVEL_COLOR.get(lv, "#64748b")
+            conf = f.get("confidence") or ""
+            conf_label = {"confirmed": "已确认", "likely": "较可能", "tentative": "待复核"}.get(conf, "")
+            aff = f.get("affected") or []
+            meta_bits = []
+            if conf_label:
+                meta_bits.append("置信度:%s" % conf_label)
+            if aff:
+                meta_bits.append("影响 %d 个接口" % len(aff))
+            if f.get("evidence_type"):
+                meta_bits.append("证据:%s" % f["evidence_type"])
+            if f.get("cvss"):
+                meta_bits.append("CVSS:%s" % f["cvss"])
+            if f.get("cwe"):
+                meta_bits.append("CWE:%s" % f["cwe"])
             a('<div class="fcard" style="--lv:%s"><div class="fhead">'
               '<span class="lv" style="background:%s">%s</span>'
               '<span class="fid">%s</span><span class="ftitle">%s</span>'
-              '<span class="fmeta">%s%s</span></div><div class="fbody">'
+              '<span class="fmeta">%s</span></div><div class="fbody">'
               % (col, col, esc(lv), esc(f.get("id", "")), esc(f.get("title", "")),
-                 ("CVSS v3.1: %s · " % esc(f["cvss"])) if f.get("cvss") else "",
-                 ("CWE: %s" % esc(f["cwe"])) if f.get("cwe") else ""))
+                 esc(" · ".join(meta_bits))))
             if f.get("description"):
                 a('<div><b>描述：</b>%s</div>' % esc(f["description"]))
+            if aff:
+                a('<details><summary>受影响接口（%d 个）</summary>'
+                  '<div class="tblwrap"><table><thead><tr>'
+                  '<th>方法</th><th>路径</th><th>状态</th><th>说明</th>'
+                  '</tr></thead><tbody>' % len(aff))
+                for it in aff[:30]:
+                    a('<tr><td class="mono">%s</td><td class="mono">%s</td>'
+                      '<td class="mono">%s</td><td class="cnt">%s</td></tr>'
+                      % (esc(it.get("method") or "—"), esc(it.get("path") or "—"),
+                         esc(it.get("status") if it.get("status") is not None else "—"),
+                         esc(it.get("detail") or "—")))
+                a('</tbody></table></div>%s</details>'
+                  % ("<div class=\"hint\">其余 %d 条见结果 JSON 的 affected 字段</div>"
+                     % (len(aff) - 30) if len(aff) > 30 else ""))
             if f.get("evidence"):
                 a('<details><summary>验证过程与证据</summary><pre>%s</pre></details>' % esc(f["evidence"]))
             if f.get("impact"):

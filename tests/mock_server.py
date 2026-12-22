@@ -10,7 +10,7 @@
   - logout 后旧 token 仍有效（供 session_security）
   - 参数 keyword 回显 XSS payload、id 触发 SQL 错误（供 param_fuzz）
 """
-import base64, json, time
+import base64, hashlib, hmac, json, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -40,7 +40,11 @@ def make_jwt():
         return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
     h = {"alg": "HS256", "typ": "JWT"}
     p = {"uid": 1, "username": "admin", "mobile": "13800000000", "exp": int(time.time()) + 7200}
-    return b(h) + "." + b(p) + ".mocksignature"
+    signing = b(h) + "." + b(p)
+    # 刻意使用弱密钥 "secret" 签名，供 SESS-06 离线弱密钥检测回归
+    sig = base64.urlsafe_b64encode(
+        hmac.new(b"secret", signing.encode(), hashlib.sha256).digest()).decode().rstrip("=")
+    return signing + "." + sig
 
 
 class H(BaseHTTPRequestHandler):
@@ -150,7 +154,10 @@ class H(BaseHTTPRequestHandler):
             uid = int((q.get("id") or ["0"])[0])
             # IDOR：任何登录态都能读他人信息
             if self._token() and uid in USERS:
-                return self._json({"code": 0, "data": {"id": uid, "username": USERS[uid], "mobile": "138****0000"}})
+                # 认证态下回显身份证字段，供 PII-01（信息级，需结合数据分级判断）回归
+                return self._json({"code": 0, "data": {"id": uid, "username": USERS[uid],
+                                                       "mobile": "138****0000",
+                                                       "idCard": "110101199001010015"}})
             return self._json({"code": 401, "msg": "未登录"})
         if p.endswith("/list") or p.endswith("/page") or p.endswith("/query") or p.endswith("/search"):
             # 参数 Fuzz：id 触发 SQL 错误
@@ -168,7 +175,9 @@ class H(BaseHTTPRequestHandler):
         if p.endswith("/auth/login"):
             if "wrongpass" in str(body.get("password", "")):
                 return self._json({"code": 1002000000, "msg": "登录失败，账号或密码不正确"})
-            return self._json({"code": 0, "data": {"accessToken": make_jwt()}})
+            # 刻意下发缺 HttpOnly/Secure/SameSite 的会话 Cookie，供 SESS-05 回归
+            return self._json({"code": 0, "data": {"accessToken": make_jwt()}},
+                              {"Set-Cookie": "SESSIONID=mock-session-value; Path=/"})
         if p.endswith("/auth/register"):
             return self._json({"code": 0, "data": {"id": 901}})
         if p.endswith("/auth/logout"):

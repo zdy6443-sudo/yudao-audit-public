@@ -1,0 +1,91 @@
+{
+  "_用途": "CI golden 回归专用：基于 config.mock_full.json，移除跨平台外挂 nuclei，产物写入 tests/out_mock_golden 以保持工作区干净。",
+  "target": {
+    "base_url": "http://127.0.0.1:18099",
+    "tenant_id": "1",
+    "username": "admin",
+    "password": "mockpass"
+  },
+  "scan": {
+    "max_workers": 2,
+    "interval": 0.1,
+    "timeout": 4,
+    "break_after": 5,
+    "batch_size": 10,
+    "batch_pause": 0.1,
+    "api_list_file": "data/api_paths.default.json",
+    "api_limit": 6,
+    "modules": [
+      "web_basics",
+      "auth",
+      "api_discovery",
+      "swagger_cases",
+      "api_probe",
+      "method_auth",
+      "idor",
+      "param_fuzz",
+      "session_security",
+      "storage",
+      "attack_path"
+    ],
+    "bruteforce_count": 4,
+    "sort_injection_sample": 5
+  },
+  "discovery": {
+    "enabled": true,
+    "max_pages": 3,
+    "swagger_paths": ["/v3/api-docs"],
+    "js_dir": "",
+    "write_merged": true,
+    "merged_file": "tests/out_mock_golden/api_discovered.mock.json"
+  },
+  "swagger_cases": {
+    "enabled": true,
+    "doc_paths": ["/v3/api-docs"],
+    "case_file": "tests/out_mock_golden/api_cases.json",
+    "markdown_file": "tests/out_mock_golden/review_api_cases.md"
+  },
+  "method_auth": {
+    "enabled": true,
+    "sample": 3,
+    "methods": ["GET", "POST", "PUT", "DELETE"],
+    "probe_paths": [
+      "/admin-api/system/user/page",
+      "/admin-api/system/role/page"
+    ]
+  },
+  "idor": {
+    "enabled": true,
+    "resource_paths": ["/admin-api/system/user/get"],
+    "cross_tenant": false,
+    "sample_ids": [1, 2]
+  },
+  "param_fuzz": {
+    "enabled": true,
+    "sample": 2,
+    "categories": ["sqli", "xss"],
+    "param_names": ["id", "keyword"],
+    "max_per_category": 2
+  },
+  "session": {
+    "enabled": true,
+    "logout_path": "/admin-api/system/auth/logout",
+    "check_jwt": true,
+    "check_concurrent": true,
+    "check_csrf": true
+  },
+  "storage": {
+    "enabled": true,
+    "minio_url": "http://127.0.0.1:18099",
+    "bucket": "demo-bucket",
+    "presign_names": ["a.svg", "a.html"]
+  },
+  "output": {
+    "dir": "tests/out_mock_golden",
+    "result_file": "tests/out_mock_golden/result.json",
+    "report_file": "tests/out_mock_golden/report.md",
+    "baseline_auto": false,
+    "keep_history": false,
+    "dev_notes": []
+  }
+}

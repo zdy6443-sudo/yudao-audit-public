@@ -213,7 +213,13 @@ class ApiProbeModule(BaseModule):
                     r.get("reason") or "") for r in anon[:15]),
                 "若返回业务数据则构成未授权访问。",
                 "为每个写/读接口补充 `@RequiresPermissions` 或 `@RequiresLogin` 注解，并在网关层做默认拒绝。",
-                category="鉴权", target=self.c.base))
+                category="鉴权", target=self.c.base,
+                confidence="likely", evidence_type="status", owasp="API5",
+                affected=[{"method": r.get("method") or "GET",
+                           "path": r.get("req_path") or r["path"],
+                           "status": (r.get("anon_fp") or {}).get("status"),
+                           "detail": r.get("reason") or ""}
+                          for r in anon]))
         if tally.get(vd.REVIEW):
             self.dev_note("有 %d 条接口无法自动判定（结论=待人工确认），已在结果 JSON 的 verdict 字段标记，"
                           "复核时按 reason 逐条看；这类不计入漏洞数，也不计入安全项。"

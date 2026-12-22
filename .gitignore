@@ -15,6 +15,9 @@ config.*.json
 !config.generic.example.json
 !config.anonymous.example.json
 !config.minimal.json
+# CI golden 回归配置（tests/ 下，非真实凭据）
+!tests/config.mock_golden.json
+!tests/config.generic_golden.json
 *.tmp
 .env
 # 含真实账号密码的带认证配置，一律不进版本库
@@ -34,6 +37,7 @@ data/api_paths.*.json
 data/baseline*.json
 data/swagger_*.json
 data/review_api_cases_*.json
+data/review_api_cases*.md
 !data/api_paths.default.json
 !data/api_cases.json
 !data/api_discovered.json

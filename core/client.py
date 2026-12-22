@@ -85,10 +85,15 @@ class Client:
         self.circuit_events = 0
         # 留证：由 audit.py 注入 Evidence 实例。None 表示不留证（开销为零）。
         self.evidence = None
+        # 离线响应检测器：与留证解耦，即使 evidence.enabled=false 也照常观察已抓响应。
+        self.observations = None
         self.module_tag = ""     # 当前执行模块名，留证时打标，便于按模块归类复现
 
     def attach_evidence(self, ev):
         self.evidence = ev
+
+    def attach_observations(self, collector):
+        self.observations = collector
 
     @staticmethod
     def _body_text(d):
@@ -102,7 +107,12 @@ class Client:
             return ""
 
     def _capture(self, method, path, url, headers, data, r):
-        """把一次真实请求交给留证器。任何异常都不能影响主流程。"""
+        """把一次真实请求交给离线检测器与留证器。任何异常都不能影响主流程。"""
+        if self.observations is not None:
+            try:
+                self.observations.observe(method, path, r.get("status"), headers, r)
+            except Exception:
+                pass
         if self.evidence is None:
             return
         try:

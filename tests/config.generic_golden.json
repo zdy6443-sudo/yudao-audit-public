@@ -1,0 +1,86 @@
+{
+  "_用途": "CI golden 回归专用：generic 模式，目标是 tests/mock_generic_server.py，产物写入 tests/out_generic_golden。",
+  "target": {
+    "profile": "generic",
+    "base_url": "http://127.0.0.1:18081",
+    "tenant_header": "",
+    "tenant_id": "1",
+    "username": "demo",
+    "password": "demo123",
+    "login_path": "/api/auth/login",
+    "login_method": "POST",
+    "login_format": "json",
+    "login_body": {},
+    "token_path": "",
+    "auth_header": "Authorization",
+    "auth_scheme": "Bearer",
+    "permission_path": "",
+    "health_path": "/api/public/health",
+    "api_prefix": "/api",
+    "extra_prefixes": []
+  },
+  "scan": {
+    "max_workers": 2,
+    "interval": 0.1,
+    "timeout": 5,
+    "break_after": 8,
+    "batch_size": 60,
+    "batch_pause": 0.2,
+    "api_list_file": "",
+    "api_limit": 0,
+    "modules": ["web_basics", "auth", "api_discovery", "swagger_cases", "api_probe",
+                "method_auth", "param_fuzz", "session_security"],
+    "bruteforce_count": 3,
+    "sort_injection_sample": 20,
+    "ssrf_paths": []
+  },
+  "discovery": {
+    "enabled": true,
+    "max_pages": 5,
+    "swagger_paths": ["/openapi.json", "/v3/api-docs", "/swagger.json"],
+    "path_prefixes": ["/api"],
+    "generic_regex": true,
+    "write_merged": true,
+    "merged_file": "tests/out_generic_golden/api_discovered_generic.json"
+  },
+  "swagger_cases": {
+    "enabled": true,
+    "doc_paths": ["/openapi.json", "/v3/api-docs"],
+    "swagger_file": "",
+    "case_file": "tests/out_generic_golden/api_cases_generic.json",
+    "markdown_file": "tests/out_generic_golden/review_api_cases_generic.md",
+    "max_cases": 0
+  },
+  "method_auth": {
+    "enabled": true,
+    "sample": 6,
+    "methods": ["GET", "POST", "PUT", "DELETE"],
+    "use_cases": true,
+    "probe_paths": []
+  },
+  "idor": {"enabled": false},
+  "param_fuzz": {
+    "enabled": true,
+    "sample": 4,
+    "categories": ["sqli", "xss", "traversal"],
+    "use_cases": true,
+    "case_param_limit": 6,
+    "max_per_category": 1
+  },
+  "session": {
+    "enabled": true,
+    "logout_path": "/api/auth/logout",
+    "check_jwt": true,
+    "check_concurrent": true,
+    "check_csrf": true
+  },
+  "storage": {"enabled": false},
+  "output": {
+    "dir": "tests/out_generic_golden",
+    "result_file": "tests/out_generic_golden/result.json",
+    "report_file": "tests/out_generic_golden/report.md",
+    "baseline_auto": false,
+    "keep_history": false,
+    "dev_notes": []
+  }
+}

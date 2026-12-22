@@ -185,4 +185,11 @@ class ParamFuzzModule(BaseModule):
                 ev, "可能导致数据泄露、命令执行、文件读取或脚本注入。",
                 fix_map.get(cat, "对用户输入做严格校验与上下文相关的编码。"),
                 comparison="payload 扫描存在误报，必须人工复测；此处仅记录差异明显的候选。",
-                category="注入", target=self.c.base))
+                category="注入", target=self.c.base,
+                confidence="likely",
+                evidence_type="reflection" if cat == "xss" else ("error" if cat == "sqli" else "status"),
+                owasp="API8",
+                affected=[{"method": x.get("method") or "GET", "path": x["path"],
+                           "status": x.get("status"),
+                           "detail": "%s=%s（%s）" % (x["param"], short(x["payload"], 40), x["reason"])}
+                          for x in items]))

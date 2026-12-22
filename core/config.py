@@ -179,6 +179,14 @@ DEFAULTS = {
         # CSRF 探针要打在一个"本来需要鉴权"的写接口上，用它发无 token 请求看是否被拒。
         # 留空 = 不做 CSRF 判定（登出接口天然匿名，拿它当探针会得出错误结论）。
         "csrf_path": "",
+        # HS256 弱密钥离线字典追加文件路径（每行一条），与内置字典合并，不发包。
+        "jwt_wordlist": "",
+    },
+    "detectors": {
+        # 离线响应检测器：复用已抓响应，零请求增量，不落原始正文。
+        "enabled": True,
+        "error_leak": True,       # ERR-01 错误堆栈 / SQL / 内网地址 / 连接串
+        "pii": True,              # PII-01 敏感字段回显（认证态默认只记信息级）
     },
     "storage": {
         "enabled": True,

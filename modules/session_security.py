@@ -9,6 +9,7 @@ import base64, json, time
 from .base import BaseModule
 from core.client import code, msg, data, short, ok
 from core.findings import Finding
+from core import jwt_check
 
 PERM_PATH = "/admin-api/system/auth/get-permission-info"
 
@@ -67,7 +68,8 @@ class SessionSecurityModule(BaseModule):
         self.log("  alg=%s 敏感字段=%s" % (alg, sensitive))
         return {"is_jwt": True, "alg": alg, "header": h,
                 "payload_keys": list(p.keys()), "sensitive_keys": sensitive,
-                "has_exp": "exp" in p, "exp": p.get("exp")}
+                "has_exp": "exp" in p, "exp": p.get("exp"),
+                "exp_issue": jwt_check.check_expiry(p)}
 
     def _perm(self):
         """受保护接口：优先 target.permission_path；否则从 api_probe 的判定里挑
@@ -270,3 +272,109 @@ class SessionSecurityModule(BaseModule):
                       % csrf.get("write_without_token_status"))
         else:
             self.safe("S-17", "CSRF", "无 token 写请求被拒绝（HTTP %s）" % csrf.get("write_without_token_status"))
+        self._analyze_cookie()
+        self._analyze_jwt_enhanced(jwt)
+
+    def _analyze_cookie(self):
+        """Cookie 安全属性（离线）：只用已抓响应里的 Set-Cookie 属性名，不增加请求。"""
+        obs = getattr(self.ctx, "observations", None)
+        cookies = [c for c in ((obs.cookie_obs if obs is not None else []) or [])
+                   if not c.get("clearing")]
+        if not cookies:
+            self.skip_capability("Cookie 安全属性", "本轮响应未观察到有效 Set-Cookie，无法判定")
+            return
+        # 优先看会话类 Cookie；若只有非会话 Cookie 也一并检查（属性缺失本身就是配置问题）
+        import re
+        sess = [c for c in cookies
+                if re.search(r"session|sid|token|jid|auth", c.get("name") or "", re.I)]
+        target = sess or cookies
+        https_target = str(self.c.base).lower().startswith("https://")
+        bad, seen = [], set()
+        for c in target:
+            miss = []
+            if not c.get("httponly"):
+                miss.append("HttpOnly")
+            if not c.get("secure") and https_target:
+                miss.append("Secure")
+            if not c.get("samesite"):
+                miss.append("SameSite")
+            if miss:
+                key = (c.get("name"), c.get("method"), c.get("path"), tuple(miss))
+                if key not in seen:
+                    seen.add(key)
+                    bad.append((c, miss))
+        if not bad:
+            self.safe("S-18", "Cookie 安全属性",
+                      "已观察 %d 个 Set-Cookie，HttpOnly/SameSite（及 HTTPS 下 Secure）均完备" % len(target))
+            return
+        level = "中危" if any("HttpOnly" in m or ("Secure" in m and https_target)
+                             for _, m in bad) else "低危"
+        detail = "\n".join("- `%s`（%s %s）缺 %s" % (
+            c.get("name"), c.get("method"), c.get("path"), "、".join(m))
+            for c, m in bad)
+        f = Finding(
+            "SESS-05", "Cookie 安全属性缺失", level,
+            "已抓响应中的 %d 处 Cookie 缺少关键安全属性，可能加剧 XSS 窃取会话与跨站请求伪造。"
+            % len(bad),
+            detail + "\n（离线分析已抓响应；只记录 Cookie 名与属性，不留存 Cookie 值）",
+            "缺少 HttpOnly 时前端脚本可读取会话 Cookie；缺少 SameSite 易被跨站携带；"
+            "HTTPS 下缺少 Secure 可能被降级到明文链路截获。",
+            "1. 会话 Cookie 统一设置 HttpOnly; Secure; SameSite=Lax（或 Strict）。\n"
+            "2. 敏感操作使用短有效期并配合 CSRF Token/Origin 校验。",
+            category="会话", target=self.c.base,
+            confidence="confirmed", evidence_type="config", owasp="API8",
+            module=self.name)
+        for c, miss in bad:
+            f.add_affected(c.get("method"), c.get("path"), c.get("status"),
+                           "%s 缺 %s" % (c.get("name"), "、".join(miss)))
+        self.F.add(f)
+
+    def _analyze_jwt_enhanced(self, jwt):
+        """JWT 离线增强：HS256 弱密钥与 exp 有效性，不发包、不回显密钥。"""
+        tok = self.c.token() or ""
+        alg = (jwt.get("alg") or "").upper()
+        if jwt.get("is_jwt") and alg == "HS256" and tok.count(".") == 2:
+            res = jwt_check.check_hs256_weak(tok, self.cfg.get("session.jwt_wordlist") or "")
+            if res.get("hit_index"):
+                src = "配置字典" if res.get("source") == "wordlist" else "内置弱密钥字典"
+                f = Finding(
+                    "SESS-06", "JWT 使用可离线爆破的 HS256 弱密钥", "严重",
+                    "当前 HS256 签名密钥命中%s第 %d 条，攻击者可离线伪造任意用户身份的 token。"
+                    % (src, res["hit_index"]),
+                    "离线校验 %d 个候选密钥后命中（%s 第 %d 条）；为防凭据扩散，报告不回显密钥值。"
+                    % (res["tested"], src, res["hit_index"]),
+                    "可伪造管理员/任意用户 JWT，完全绕过身份认证与权限校验。",
+                    "1. 立即更换为至少 32 字节的高熵随机密钥，并由环境变量/密钥管理服务注入。\n"
+                    "2. 优先改用 RS256 非对称签名，私钥只在认证服务持有。\n"
+                    "3. 缩短令牌有效期并支持主动吊销。",
+                    category="会话", target=self.c.base,
+                    confidence="confirmed", evidence_type="config", owasp="API2",
+                    module=self.name)
+                f.add_affected("POST", self.cfg.get("target.login_path") or "/auth/login",
+                               200, "下发的 HS256 token 签名可离线伪造")
+                self.F.add(f)
+
+        issue = jwt.get("exp_issue") or {}
+        kind = issue.get("issue")
+        if kind:
+            if kind == "expired_but_accepted":
+                level, title, conf = "高危", "JWT 已过期但服务端仍接受", "confirmed"
+            elif kind == "missing":
+                level, title, conf = "低危", "JWT 缺少 exp 过期声明", "likely"
+            elif kind == "too_long":
+                level, title, conf = "中危", "JWT 有效期过长", "likely"
+            else:
+                level, title, conf = "低危", "JWT exp 声明非法", "likely"
+            f = Finding(
+                "SESS-07", title, level,
+                issue.get("detail") or "JWT 过期时间声明异常。",
+                "离线解析当前 JWT 载荷：%s（不回显完整令牌）" % issue.get("detail", ""),
+                "令牌长期有效或过期仍被接受，会放大凭据泄露后的利用窗口。",
+                "1. 签发必带 exp，访问令牌建议 15 分钟~2 小时，配合刷新令牌。\n"
+                "2. 服务端必须严格校验 exp/nbf/iat，拒绝过期令牌。",
+                category="会话", target=self.c.base,
+                confidence=conf, evidence_type="config", owasp="API2",
+                module=self.name)
+            f.add_affected("POST", self.cfg.get("target.login_path") or "/auth/login",
+                           200, "下发的 JWT 过期策略异常")
+            self.F.add(f)

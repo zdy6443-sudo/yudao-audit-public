@@ -146,7 +146,10 @@ class MethodAuthModule(BaseModule):
                 "2. 写接口额外校验功能权限注解（@RequiresPermissions）。\n"
                 "3. 用 Spring Security 的 anyRequest().authenticated() 兜底。",
                 comparison="方法维度鉴权是芋道二创平台的高频遗漏点，静态接口扫描无法发现。",
-                category="鉴权", target=self.c.base))
+                category="鉴权", target=self.c.base,
+                confidence="confirmed", evidence_type="status", owasp="API5",
+                affected=[{"method": m, "path": p, "status": None, "detail": g}
+                          for p, m, g in findings]))
         else:
             self.safe("S-12", "HTTP 方法维度鉴权",
                       "%d 条路径多方法探测未发现写方法匿名放行" % len(rows))

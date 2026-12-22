@@ -1,0 +1,19 @@
+{
+  "_说明": "mock_full golden 基线：发现 ID 集合与等级分布必须完全一致；请求数与覆盖接口数允许 ±10% 浮动（随 mock 细节/用例库变化）。v2.4 新增离线检测 ERR-01/PII-01 与会话检测 SESS-05/SESS-06，期望集随之升级；修改判定逻辑时如需调整期望，必须在本文件显式记录原因。",
+  "name": "mock_full (yudao profile)",
+  "config": "tests/config.mock_golden.json",
+  "mock_server": "tests/mock_server.py",
+  "port": 18099,
+  "expected_ids": [
+    "AP-02", "AP-04", "API-01", "AUTH-01", "AUTH-02", "AUTH-03",
+    "DISC-01", "ERR-01", "FUZZ-01", "IDOR-01", "PII-01",
+    "SEC-01", "SEC-02", "SEC-03", "SESS-02", "SESS-03", "SESS-05", "SESS-06",
+    "STOR-01", "SWG-01"
+  ],
+  "expected_levels": {"严重": 6, "高危": 4, "中危": 6, "低危": 1, "信息级": 3},
+  "requests_range": [200, 255],
+  "evidence_paths_range": [120, 160],
+  "min_affected_total": 18,
+  "require_confidence": true,
+  "max_module_errors": 0
+}

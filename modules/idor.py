@@ -137,7 +137,11 @@ class IDORModule(BaseModule):
                 "2. 服务端校验资源归属，不信任客户端传入的 id。\n"
                 "3. 用不可枚举的 ID（UUID）并配合访问日志告警。",
                 comparison="芋道二创平台的 admin-api 若缺少 @DataPermission 注解，极易出现此类越权。",
-                category="越权", target=self.c.base))
+                category="越权", target=self.c.base,
+                confidence="confirmed", evidence_type="reflection", owasp="API1",
+                affected=[{"method": "GET", "path": x["path"], "status": x["code"],
+                           "detail": "目标ID %s → %s" % (x["target_id"], x["leak_username"] or "-")}
+                          for x in hits]))
         else:
             self.safe("S-13", "对象级越权(IDOR)",
                       "%d 次交叉读取均被拒绝或未返回他人数据" % len(rows))

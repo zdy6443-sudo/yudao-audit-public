@@ -411,6 +411,14 @@ def main():
     client = Client(cfg)
     ctx.client = client
 
+    # 离线检测器：在留证脱敏前观察已抓响应（零请求增量、不落原始正文）。
+    from core import detectors
+    collector = detectors.ObservationCollector(
+        enabled=bool(cfg.get("detectors.enabled", True)),
+        scan_error=bool(cfg.get("detectors.error_leak", True)),
+        scan_pii=bool(cfg.get("detectors.pii", True)))
+    ctx.observations = collector
+
     # 原始报文留证：报告里的 evidence 是"描述"，这里是可直接核对的原始请求/响应。
     ev = Evidence(
         cfg.abspath(cfg.get("evidence.dir") or os.path.join(outdir, "_evidence")),
@@ -419,6 +427,7 @@ def main():
         max_records=int(cfg.get("evidence.max_records") or 8000),
         reveal_secrets=bool(cfg.get("evidence.reveal_secrets")))
     client.attach_evidence(ev)
+    client.attach_observations(collector)
     client.module_tag = "preflight"   # 健康检查/登录阶段发出的请求单独归类
 
     _ev_state = {"done": False}
@@ -517,25 +526,41 @@ def main():
     ctx.save()
 
     print("\n[3/4] 执行测试模块")
+    # 本轮未实际执行的模块：趋势对比时其历史发现只能算「未复测」，绝不能算「已修复」。
+    uncovered_modules = set()
     for name in cfg.get("scan.modules") or []:
         cls = MODULES.get(name)
         if not cls:
+            uncovered_modules.add(name)
             print("  跳过未知模块:", name)
             continue
         print("  --- %s ---" % name)
         client.module_tag = name
+        before = len(ctx.findings.items)
         try:
             cls(ctx).run()
         except Exception as e:
+            uncovered_modules.add(name)
             print("  模块 %s 异常: %s: %s" % (name, type(e).__name__, str(e)[:200]))
             traceback.print_exc()
             ctx.result.setdefault("module_errors", {})[name] = type(e).__name__ + ": " + str(e)[:200]
+        # 给本模块新产生的结论打上来源标签，供趋势对比识别"本轮未覆盖"
+        for f in ctx.findings.items[before:]:
+            if not f.module:
+                f.module = name
         ctx.save()
         if client.circuit_open:
             # 旧版本在这里直接 break，导致一次瞬时故障后面的 8 个模块全部静默跳过。
             # 现在只做冷却，让后续模块继续跑；真实宕机会在各自模块里体现为无结果。
             print("  本模块触发熔断，冷却后继续执行后续模块。")
             client.cooldown()
+    # 登记了未覆盖能力、且本轮一条请求都没发出的模块，同样视为未复测
+    ev_modules = {r.get("module") for r in ev.records if r.get("module")}
+    for it in ctx.result.get("skipped_capabilities") or []:
+        m = it.get("module")
+        if m and m not in ev_modules:
+            uncovered_modules.add(m)
+    ctx.result["meta"]["uncovered_modules"] = sorted(uncovered_modules)
     ctx.result["meta"]["circuit_events"] = client.circuit_events
     client.module_tag = ""
 
@@ -543,6 +568,10 @@ def main():
     # 这样报告里才能给出"本轮留证 N 条"以及文件位置。
     ev_info = flush_evidence()
     ctx.result["evidence"] = ev_info
+    ctx.result["detector_observations"] = collector.summary()
+    # 离线检测器汇总成 Finding：与模块解耦，不影响任何模块的执行顺序与请求数
+    for f in detectors.build_findings(collector, ctx, cfg):
+        ctx.findings.add(f)
     # 回调计数写进结果，报告里能看出"本轮 OOB 是否真的收到过东西"——
     # 没收到不等于没漏洞，可能只是目标出网受限，这一点必须在报告里讲清。
     ctx.result["oob"] = oob.summary()
@@ -561,7 +590,8 @@ def main():
                              write_changes=ctx.write_changes,
                              skipped=ctx.result.get("skipped_capabilities"),
                              evidence=ev_info,
-                             oob=ctx.result.get("oob"))
+                             oob=ctx.result.get("oob"),
+                             uncovered_modules=uncovered_modules)
     with open(report, "w", encoding="utf-8") as f:
         f.write(md)
     ctx.result["meta"]["end"] = time.strftime("%Y-%m-%d %H:%M:%S")

@@ -6,9 +6,15 @@ LEVEL_ORDER = {"严重": 0, "高危": 1, "中危": 2, "低危": 3, "信息级": 
 LEVEL_WEIGHT = {"严重": 10, "高危": 7, "中危": 4, "低危": 2, "信息级": 0, "对照项": 0}
 
 
+CONFIDENCE_ORDER = {"tentative": 0, "likely": 1, "confirmed": 2}
+CONFIDENCE_LABEL = {"confirmed": "已确认", "likely": "较可能", "tentative": "待复核"}
+EVIDENCE_TYPES = ("oob", "reflection", "timing", "status", "error", "config")
+
+
 class Finding:
     def __init__(self, fid, title, level, description, evidence="", impact="",
-                 fix="", comparison="", category="", target="", cvss=None, cwe=None):
+                 fix="", comparison="", category="", target="", cvss=None, cwe=None,
+                 confidence=None, evidence_type=None, affected=None, module="", owasp=""):
         self.id = fid
         self.title = title
         self.level = level
@@ -21,13 +27,40 @@ class Finding:
         self.target = target
         self.cvss = cvss          # 可选：CVSS v3.1 向量串，如 AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
         self.cwe = cwe            # 可选：CWE 编号，如 CWE-306
+        # 结论可解释性：一句话结论之外，还要能回答"影响哪些接口、有多确定、靠什么证据"
+        self.confidence = confidence or "likely"
+        self.evidence_type = evidence_type or "status"
+        self.affected = [dict(x) for x in (affected or []) if isinstance(x, dict)]
+        self.module = module
+        self.owasp = owasp
+
+    @property
+    def affected_count(self):
+        return len(self.affected)
+
+    def add_affected(self, method="", path="", status=None, detail=""):
+        """合并一条受影响接口；同 method+path+status 不重复登记。"""
+        key = (str(method or "").upper(), str(path or ""), status)
+        for x in self.affected:
+            if (str(x.get("method") or "").upper(), str(x.get("path") or ""),
+                    x.get("status")) == key:
+                if detail and not x.get("detail"):
+                    x["detail"] = str(detail)[:300]
+                return False
+        self.affected.append({"method": str(method or "").upper(),
+                              "path": str(path or ""), "status": status,
+                              "detail": str(detail)[:300]})
+        return True
 
     def to_dict(self):
         return dict(id=self.id, title=self.title, level=self.level,
                     description=self.description, evidence=self.evidence,
                     impact=self.impact, fix=self.fix, comparison=self.comparison,
                     category=self.category, target=self.target,
-                    cvss=self.cvss, cwe=self.cwe)
+                    cvss=self.cvss, cwe=self.cwe,
+                    confidence=self.confidence, evidence_type=self.evidence_type,
+                    affected=self.affected, affected_count=self.affected_count,
+                    module=self.module, owasp=self.owasp)
 
     @classmethod
     def from_dict(cls, d):
@@ -36,6 +69,11 @@ class Finding:
         # 兼容旧结果：补齐新增字段默认值
         for k in ("cvss", "cwe"):
             d.setdefault(k, None)
+        d.setdefault("confidence", "likely")
+        d.setdefault("evidence_type", "status")
+        d.setdefault("affected", [])
+        d.setdefault("module", "")
+        d.setdefault("owasp", "")
         return cls(**d)
 
 
@@ -44,7 +82,23 @@ class FindingStore:
         self.items = []
 
     def add(self, finding):
-        if any(x.id == finding.id for x in self.items):
+        """同 id 不再直接丢弃，而是合并影响接口与置信度。
+
+        旧行为：同一规则在多个接口命中时只留第一条，报告无法回答"影响哪些接口"。
+        现在按 method+path+status 聚合 affected[]，并保留更高置信度。
+        """
+        for x in self.items:
+            if x.id != finding.id:
+                continue
+            for a in (finding.affected or []):
+                x.add_affected(a.get("method"), a.get("path"),
+                               a.get("status"), a.get("detail"))
+            if CONFIDENCE_ORDER.get(finding.confidence, 0) > CONFIDENCE_ORDER.get(x.confidence, 0):
+                x.confidence = finding.confidence
+            if not x.module and finding.module:
+                x.module = finding.module
+            if not x.owasp and finding.owasp:
+                x.owasp = finding.owasp
             return
         self.items.append(finding)
 
@@ -62,21 +116,39 @@ class FindingStore:
         return sorted(self.items, key=lambda x: (LEVEL_ORDER.get(x.level, 9), x.id))
 
     @staticmethod
-    def _diff(baseline_items, current_items):
-        """趋势对比：两组均为 dict 列表（Finding.to_dict 格式）。返回 (新增, 已修复, 仍存在)。"""
+    def _diff(baseline_items, current_items, uncovered_modules=None, with_unverified=False):
+        """趋势对比：两组均为 dict 列表（Finding.to_dict 格式）。
+
+        uncovered_modules 为本轮未实际执行的模块名集合：这些模块在基线里的历史发现
+        只能算「本轮未复测」，**绝不能算「已修复」**——否则关掉一个模块重跑，
+        报告就会Fake出一片"全部修复"的假象。
+        """
         base = {x.get("id"): x for x in (baseline_items or [])}
         cur = {x.get("id"): x for x in (current_items or [])}
-        fixed = [(i, b.get("title", ""), b.get("level", "")) for i, b in base.items() if i not in cur]
+        uncovered = set(uncovered_modules or ())
+        fixed, unverified = [], []
+        for i, b in base.items():
+            if i in cur:
+                continue
+            row = (i, b.get("title", ""), b.get("level", ""))
+            if b.get("module") and b.get("module") in uncovered:
+                unverified.append(row)
+            else:
+                fixed.append(row)
         added = [(x["id"], x.get("title", ""), x.get("level", "")) for x in current_items if x["id"] not in base]
         still = [(x["id"], x.get("title", ""), x.get("level", "")) for x in current_items if x["id"] in base]
         order = LEVEL_ORDER
         added.sort(key=lambda x: order.get(x[2], 9))
         fixed.sort(key=lambda x: order.get(x[2], 9))
         still.sort(key=lambda x: order.get(x[2], 9))
+        unverified.sort(key=lambda x: order.get(x[2], 9))
+        if with_unverified:
+            return added, fixed, still, unverified
         return added, fixed, still
 
     def render(self, meta, safe_items=None, dev_notes=None, cleanup=None, baseline=None,
-               write_changes=None, skipped=None, evidence=None, oob=None):
+               write_changes=None, skipped=None, evidence=None, oob=None,
+               uncovered_modules=None):
         """生成完整 Markdown 报告。baseline 为上次报告的 findings 列表（可选）。"""
         L = []
         add = L.append
@@ -115,9 +187,13 @@ class FindingStore:
         add("**风险加权分**：%d（严重×10 / 高危×7 / 中危×4 / 低危×2，仅用于版本间趋势参考）。" % self.risk_score())
         add("")
         if baseline is not None:
-            added, fixed, still = self._diff(baseline, [f.to_dict() for f in self.items])
-            add("**与基线对比**：新增 %d 项、修复 %d 项、仍存在 %d 项。" % (
-                len(added), len(fixed), len(still)))
+            added, fixed, still, unverified = self._diff(
+                baseline, [f.to_dict() for f in self.items],
+                uncovered_modules=uncovered_modules, with_unverified=True)
+            add("**与基线对比**：新增 %d 项、修复 %d 项、仍存在 %d 项%s。" % (
+                len(added), len(fixed), len(still),
+                ("、本轮未复测 %d 项（属未覆盖能力，不计入修复）" % len(unverified))
+                if unverified else ""))
             add("")
         add("---")
         add("")
@@ -129,6 +205,15 @@ class FindingStore:
             add("### %s　%s" % (f.id, f.title))
             add("")
             meta_line = "**等级**：%s" % f.level
+            if f.confidence:
+                meta_line += "　|　**置信度**：%s（%s）" % (
+                    f.confidence, CONFIDENCE_LABEL.get(f.confidence, f.confidence))
+            if f.evidence_type:
+                meta_line += "　|　**证据类型**：%s" % f.evidence_type
+            if f.affected_count:
+                meta_line += "　|　**影响接口**：%d" % f.affected_count
+            if f.owasp:
+                meta_line += "　|　**OWASP**：%s" % f.owasp
             if f.cvss:
                 meta_line += "　|　**CVSS v3.1**：`%s`" % f.cvss
             if f.cwe:
@@ -139,6 +224,18 @@ class FindingStore:
             add("")
             add(f.description or "—")
             add("")
+            if f.affected:
+                add("**受影响接口**")
+                add("")
+                add("| 方法 | 路径 | 状态码 | 说明 |")
+                add("|---|---|---|---|")
+                for a in f.affected[:30]:
+                    cell = lambda k: str(a.get(k) or "—").replace("|", "\\|").replace("\n", " ")
+                    add("| %s | `%s` | %s | %s |" % (
+                        cell("method"), cell("path"), cell("status"), cell("detail")))
+                if len(f.affected) > 30:
+                    add("| … | 其余 %d 条见结果 JSON 的 `affected` 字段 | | |" % (len(f.affected) - 30))
+                add("")
             if f.evidence:
                 add("**验证过程与证据**")
                 add("")
@@ -272,11 +369,13 @@ class FindingStore:
             add("")
 
         if baseline is not None:
-            added, fixed, still = self._diff(baseline, [f.to_dict() for f in self.items])
+            added, fixed, still, unverified = self._diff(
+                baseline, [f.to_dict() for f in self.items],
+                uncovered_modules=uncovered_modules, with_unverified=True)
             add(sec("风险趋势对比"))
             add("")
-            add("> 基线来源：%s。对比按发现项 ID 匹配，ID 变化视为新增/修复。"
-                % (meta.get("baseline_source") or "配置 `output.baseline_file`"))
+            add("> 基线来源：%s。对比按发现项 ID 匹配；本轮未覆盖模块的历史发现单列「未复测」，"
+                "不计入「已修复」。" % (meta.get("baseline_source") or "配置 `output.baseline_file`"))
             add("")
             add("| # | 发现项 | 等级 | 状态 |")
             add("|---|---|---|---|")
@@ -286,6 +385,8 @@ class FindingStore:
                 add("| %s | %s | %s | 仍存在 |" % (fid, title, lv))
             for fid, title, lv in fixed:
                 add("| %s | %s | %s | 已修复 |" % (fid, title, lv))
+            for fid, title, lv in unverified:
+                add("| %s | %s | %s | 未复测（本轮未覆盖） |" % (fid, title, lv))
             add("")
             add("---")
             add("")
