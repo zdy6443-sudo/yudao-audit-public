@@ -25,10 +25,14 @@ ERROR_PATTERNS = [
     ("debug_config", re.compile(r"spring\.datasource|heapdump|SECRET_KEY\s*[:=]")),
     ("db_conn", re.compile(r"jdbc:mysql://|mongodb(?:\+srv)?://|postgres(?:ql)?://")),
 ]
-HIGH_RISK_ERROR_TYPES = {"db_conn", "debug_config"}
+# 只有数据库连接串/堆栈+SQL 同时出现才升高危；debug_config 单独命中仅作线索，
+# 避免前端静态资源里的 SECRET_KEY 字样造成假高危。
+HIGH_RISK_ERROR_TYPES = {"db_conn"}
 
-# 仅匹配 JSON 形态的响应字段，避免把 HTML/JS 里的普通单词当成敏感字段回显
-PII_KEY_RE = re.compile(r'"([A-Za-z0-9_.-]*(?:password|passwd|idcard|bankcard|accesskey|secretkey|privatekey|apikey)[A-Za-z0-9_.-]*)"\s*:\s*"', re.I)
+# 仅匹配 JSON 形态且值非空的响应字段，避免把 HTML/JS 单词或空值参数当成敏感字段回显
+PII_KEY_RE = re.compile(
+    r'"([A-Za-z0-9_.-]*(?:password|passwd|idcard|bankcard|accesskey|secretkey|privatekey|apikey)[A-Za-z0-9_.-]*)"\s*:\s*"([^"]{1,})"',
+    re.I)
 PII_VALUE_PATTERNS = [
     ("id_card", re.compile(r"\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b")),
     ("aws_ak", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -36,6 +40,42 @@ PII_VALUE_PATTERNS = [
 ]
 AUTH_HEADER_KEYS = {"authorization", "cookie", "x-token", "x-auth-token",
                     "proxy-authorization", "x-access-token"}
+
+
+def _content_kind(text, headers, path=""):
+    """粗分响应内容形态：json / js / html / other。防前端 JS/HTML 误报。"""
+    ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").lower()
+    head = (text or "").lstrip()[:64].lower()
+    if "javascript" in ctype or "ecmascript" in ctype or str(path or "").lower().endswith(".js"):
+        return "js"
+    if "json" in ctype or head[:1] in ("{", "["):
+        return "json"
+    if "html" in ctype or head.startswith("<!doctype") or head.startswith("<html"):
+        return "html"
+    return "other"
+
+
+def _error_types(text, headers, status, path=""):
+    """按内容类型与状态码分级扫描错误特征，JS 一律不扫。"""
+    kind = _content_kind(text, headers, path)
+    if kind == "js":
+        return []
+    # 堆栈/SQL 报错：JSON 永远扫；HTML/纯文本仅在错误响应里扫
+    allow_trace = kind == "json" or status >= 400
+    # 调试配置/连接串：仅 JSON 或 5xx 扫，且 debug_config 不单独升高危
+    allow_config = kind == "json" or status >= 500
+    # 路径/内网 IP：仅 JSON 或错误响应扫，避免帮助页/业务数据误报
+    allow_context = kind == "json" or status >= 400
+    groups = [
+        (allow_trace, ("java_stack", "python_stack", "sql_error")),
+        (allow_config, ("debug_config", "db_conn")),
+        (allow_context, ("abs_path", "intranet_ip")),
+    ]
+    out = []
+    for allowed, names in groups:
+        if allowed:
+            out.extend(name for name, pat in ERROR_PATTERNS if name in names and pat.search(text))
+    return sorted(set(out))
 
 
 def _luhn_ok(s):
@@ -105,65 +145,64 @@ def _parse_set_cookie(raw):
 class ObservationCollector:
     """在脱敏前观察响应，只保留脱敏后的命中摘要。"""
 
-    def __init__(self, enabled=True, scan_error=True, scan_pii=True):
-        self.enabled = bool(enabled)
+    def __init__(self, enabled=True, scan_error=True, scan_pii=True, scan_cookie=True):
+        self.enabled = bool(enabled)          # 离线内容分析总开关（ERR-01 / PII-01）
         self.scan_error = bool(scan_error)
         self.scan_pii = bool(scan_pii)
+        self.scan_cookie = bool(scan_cookie)  # Cookie 属性观察与内容分析开关解耦
         self.error_hits = []
         self.pii_hits = []
         self.cookie_obs = []
 
     def observe(self, method, path, status, req_headers, r):
-        if not self.enabled:
-            return
         try:
-            text = (r.get("text") or "")[:MAX_SCAN_CHARS]
-            if not text:
-                return
             headers = r.get("headers") or {}
             anon = _is_anonymous(req_headers)
-            if self.scan_error:
-                types = sorted({name for name, pat in ERROR_PATTERNS if pat.search(text)})
-                if types:
-                    self.error_hits.append({
-                        "method": str(method or "").upper(), "path": str(path or ""),
-                        "status": status, "types": types, "anonymous": anon,
-                    })
-            if self.scan_pii:
-                low = text.lstrip()[:1]
-                looks_json = low in ("{", "[") or "json" in str(headers.get("Content-Type", "")).lower()
-                if looks_json:
-                    keys = sorted({m.group(1) for m in PII_KEY_RE.finditer(text)})
-                    vals = set()
-                    id_spans = []
-                    for kind, pat in PII_VALUE_PATTERNS:
-                        for m in pat.finditer(text):
-                            v = m.group(0)
-                            # 18 位身份证同为 18 位数字，先判身份证并记下区间，
-                            # 避免再被 Luhn 规则重复算成银行卡。
-                            if any(m.start() < e and s < m.end() for s, e in id_spans):
-                                continue
-                            if kind == "id_card" and _id_card_ok(v):
-                                vals.add(kind)
-                                id_spans.append((m.start(), m.end()))
-                            elif kind == "bank_card" and _luhn_ok(v):
-                                vals.add(kind)
-                            elif kind == "aws_ak":
-                                vals.add(kind)
-                    if keys or vals:
-                        self.pii_hits.append({
+            text = (r.get("text") or "")[:MAX_SCAN_CHARS]
+            if self.enabled and text:
+                if self.scan_error:
+                    types = _error_types(text, headers, status, str(path or ""))
+                    if types:
+                        self.error_hits.append({
                             "method": str(method or "").upper(), "path": str(path or ""),
-                            "status": status, "keys": keys[:10], "value_types": sorted(vals),
-                            "anonymous": anon,
+                            "status": status, "types": types, "anonymous": anon,
                         })
+                if self.scan_pii:
+                    is_json = _content_kind(text, headers, str(path or "")) == "json"
+                    if is_json:
+                        keys = sorted({m.group(1) for m in PII_KEY_RE.finditer(text)
+                                       if m.group(2).strip()})
+                        vals = set()
+                        id_spans = []
+                        for kind, pat in PII_VALUE_PATTERNS:
+                            for m in pat.finditer(text):
+                                v = m.group(0)
+                                # 18 位身份证同为 18 位数字，先判身份证并记下区间，
+                                # 避免再被 Luhn 规则重复算成银行卡。
+                                if any(m.start() < e and s < m.end() for s, e in id_spans):
+                                    continue
+                                if kind == "id_card" and _id_card_ok(v):
+                                    vals.add(kind)
+                                    id_spans.append((m.start(), m.end()))
+                                elif kind == "bank_card" and _luhn_ok(v):
+                                    vals.add(kind)
+                                elif kind == "aws_ak":
+                                    vals.add(kind)
+                        if keys or vals:
+                            self.pii_hits.append({
+                                "method": str(method or "").upper(), "path": str(path or ""),
+                                "status": status, "keys": keys[:10], "value_types": sorted(vals),
+                                "anonymous": anon,
+                            })
             # Set-Cookie 属性观察：登录接口、鉴权响应都可能下发 Cookie，
             # 不依赖具体模块，由 session_security 汇总判定。
-            sc = headers.get("Set-Cookie") or headers.get("set-cookie")
-            if sc:
-                for c in _parse_set_cookie(sc):
-                    c.update({"method": str(method or "").upper(),
-                              "path": str(path or ""), "status": status})
-                    self.cookie_obs.append(c)
+            if self.scan_cookie:
+                sc = r.get("set_cookie") or headers.get("Set-Cookie") or headers.get("set-cookie")
+                if sc:
+                    for c in _parse_set_cookie(sc):
+                        c.update({"method": str(method or "").upper(),
+                                  "path": str(path or ""), "status": status})
+                        self.cookie_obs.append(c)
         except Exception:
             pass
 

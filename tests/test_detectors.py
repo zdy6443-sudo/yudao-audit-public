@@ -138,6 +138,104 @@ def test_diff_uncovered_not_fixed():
     assert len(FindingStore._diff(base, cur)) == 3
 
 
+def test_multiple_set_cookie_observed():
+    """Client 保留全部 Set-Cookie，检测器逐条观察且不落 Cookie 值。"""
+    import email.message
+    from core.client import Client
+    from core.config import Config
+
+    class _FakeResp:
+        def __init__(self, headers, body=b'{"code":0}'):
+            self.status = 200
+            self.headers = headers
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def geturl(self):
+            return "http://127.0.0.1:18099/auth/login"
+
+        def close(self):
+            pass
+
+    class _FakeOpener:
+        def __init__(self, resp):
+            self.resp = resp
+
+        def open(self, rq, timeout=None):
+            return self.resp
+
+    hd = email.message.Message()
+    hd["Content-Type"] = "application/json"
+    hd["Set-Cookie"] = "SESSIONID=mock-session-value; Path=/; HttpOnly; SameSite=Lax"
+    hd["Set-Cookie"] = "XSRF-TOKEN=mock-xsrf-value; Path=/"
+    hd["Set-Cookie"] = "OLD=; Path=/; Max-Age=0"
+
+    cfg = Config(os.path.join(ROOT, "config.minimal.json"))
+    cfg.data["target"]["base_url"] = "http://127.0.0.1:18099"
+    client = Client(cfg)
+    client._get_opener = lambda anon=False: _FakeOpener(_FakeResp(hd))
+    r = client.req("GET", "/auth/login", token="")
+    assert len(r["set_cookie"]) == 3
+    assert "mock-session-value" in r["set_cookie"][0]
+
+    c = ObservationCollector()
+    c.observe("GET", "/auth/login", 200, {}, r)
+    names = [x["name"] for x in c.cookie_obs]
+    assert names == ["SESSIONID", "XSRF-TOKEN", "OLD"], names
+    assert c.cookie_obs[0]["httponly"] and not c.cookie_obs[1]["httponly"]
+    assert c.cookie_obs[2]["clearing"] is True
+    # 只留属性，绝不落原始 Cookie 值
+    dump = json.dumps(c.cookie_obs, ensure_ascii=False)
+    assert "mock-session-value" not in dump and "mock-xsrf-value" not in dump
+
+
+def test_content_type_gating_false_positives():
+    """前端 JS/HTML、空值参数不再触发 ERR-01 / PII-01 假报。"""
+    # HTML 200 含密钥字样与路径 → 不报
+    c = ObservationCollector()
+    c.observe("GET", "/help", 200, {}, _resp(
+        "<html><body>SECRET_KEY = 'x'; /home/app; 10.0.0.1</body></html>",
+        {"Content-Type": "text/html"}))
+    assert not c.error_hits and not build_findings(c, None, _Cfg())
+
+    # JS 200 含调试配置 → 不报（前端密钥由 web_basics 的 js_dir 负责）
+    c = ObservationCollector()
+    c.observe("GET", "/static/app.js", 200, {}, _resp(
+        'var SECRET_KEY = "x"; var p = "/home/app";',
+        {"Content-Type": "application/javascript"}))
+    assert not c.error_hits and not build_findings(c, None, _Cfg())
+
+    # JSON 空值字段 → 不报 PII-01
+    c = ObservationCollector()
+    c.observe("GET", "/api/cfg", 200, {}, _resp(
+        '{"password": "", "idCard": "", "secretKey": "   "}',
+        {"Content-Type": "application/json"}))
+    assert not c.pii_hits and not build_findings(c, None, _Cfg())
+
+    # JSON 500 含 Java 堆栈 → 报 ERR-01，且 debug_config 单独命中不升高危
+    c = ObservationCollector()
+    c.observe("GET", "/api/err", 500, {}, _resp(
+        '{"msg":"java.lang.NullPointerException at com.example.X"}',
+        {"Content-Type": "application/json"}, 500))
+    f = build_findings(c, None, _Cfg())[0]
+    assert f.id == "ERR-01" and f.level == "低危"
+
+    c = ObservationCollector()
+    c.observe("GET", "/api/cfg", 200, {}, _resp(
+        '{"hint":"spring.datasource pool stats"}',
+        {"Content-Type": "application/json"}))
+    assert build_findings(c, None, _Cfg())[0].level == "低危"
+
+    # 匿名 JSON 返回真实身份证 → 仍报 PII-01 高危
+    c = ObservationCollector()
+    c.observe("GET", "/api/anon", 200, {}, _resp(
+        '{"idCard": "110101199001010015"}', {"Content-Type": "application/json"}))
+    f = build_findings(c, None, _Cfg())[0]
+    assert f.id == "PII-01" and f.level == "高危"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

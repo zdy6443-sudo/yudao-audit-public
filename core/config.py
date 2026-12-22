@@ -184,9 +184,10 @@ DEFAULTS = {
     },
     "detectors": {
         # 离线响应检测器：复用已抓响应，零请求增量，不落原始正文。
-        "enabled": True,
+        "enabled": True,          # 离线内容分析总开关（ERR-01 / PII-01）
         "error_leak": True,       # ERR-01 错误堆栈 / SQL / 内网地址 / 连接串
         "pii": True,              # PII-01 敏感字段回显（认证态默认只记信息级）
+        "cookie": True,           # Set-Cookie 属性观察（供 SESS-05；与内容分析开关解耦）
     },
     "storage": {
         "enabled": True,

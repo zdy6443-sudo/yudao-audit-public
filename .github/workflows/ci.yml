@@ -40,8 +40,13 @@ jobs:
       - name: Run HTML report unit tests (19 cases, zero dependencies)
         run: python tests/test_html_report.py
 
-      - name: Run detector and finding-model unit tests (6 cases, zero dependencies)
+      - name: Run detector and finding-model unit tests (8 cases, zero dependencies)
         run: python tests/test_detectors.py
+
+      - name: Run resume and uncovered-scope unit tests (6 cases, zero dependencies)
+        run: |
+          python tests/test_resume.py
+          python tests/test_uncovered.py
 
       - name: Pre-flight check with minimal config (must not send requests)
         run: python audit.py --config config.minimal.json --check
@@ -59,31 +64,5 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Start local mock servers and wait until ready
-        run: |
-          python tests/mock_server.py &
-          python tests/mock_generic_server.py &
-          python - <<'PY'
-          import socket, sys, time
-          for port in (18099, 18081):
-              for _ in range(100):
-                  try:
-                      with socket.create_connection(("127.0.0.1", port), timeout=0.3):
-                          break
-                  except OSError:
-                      time.sleep(0.1)
-              else:
-                  print("mock server on port %d failed to start" % port)
-                  sys.exit(1)
-          print("mock servers ready on 18099 and 18081")
-          PY
-
-      - name: Golden regression - yudao profile
-        run: |
-          python audit.py --config tests/config.mock_golden.json --no-baseline
-          python tests/compare_expect.py tests/expected_mock_golden.json tests/out_mock_golden/result.json
-
-      - name: Golden regression - generic profile
-        run: |
-          python audit.py --config tests/config.generic_golden.json --no-baseline
-          python tests/compare_expect.py tests/expected_generic_golden.json tests/out_generic_golden/result.json
+      - name: Golden regression (fresh, both profiles)
+        run: python tests/run_golden.py --profile all

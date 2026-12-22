@@ -54,6 +54,14 @@
     "enabled": true
   },
 
+  "detectors": {
+    "_说明": "离线响应检测器：复用已抓响应，零请求增量；匿名态下对错误泄露与敏感字段回显尤其有效，不落原始正文。",
+    "enabled": true,
+    "error_leak": true,
+    "pii": true,
+    "cookie": true
+  },
+
   "attack_path": {
     "enabled": true,
     "check_traversal": true,

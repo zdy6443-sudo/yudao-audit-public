@@ -62,10 +62,17 @@ class Finding:
                     affected=self.affected, affected_count=self.affected_count,
                     module=self.module, owasp=self.owasp)
 
+    # __init__ 支持的参数白名单；to_dict() 里的 affected_count 是 @property 派生字段，
+    # 不能直接回传给 __init__，否则断点续跑加载历史结果会抛 TypeError。
+    _INIT_FIELDS = ("fid", "title", "level", "description", "evidence", "impact",
+                    "fix", "comparison", "category", "target", "cvss", "cwe",
+                    "confidence", "evidence_type", "affected", "module", "owasp")
+
     @classmethod
     def from_dict(cls, d):
         d = dict(d)
         d["fid"] = d.pop("id", d.get("fid"))
+        d = {k: v for k, v in d.items() if k in cls._INIT_FIELDS}
         # 兼容旧结果：补齐新增字段默认值
         for k in ("cvss", "cwe"):
             d.setdefault(k, None)

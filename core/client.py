@@ -475,6 +475,9 @@ class Client:
             try:
                 b = resp.read()
                 st, hd = resp.status, dict(resp.headers)
+                # 多个 Set-Cookie 在 dict(headers) 里会被折叠成一条，
+                # 单独用 get_all 保留全部，供 Cookie 属性分析在内存中判定。
+                set_cookie = resp.headers.get_all("Set-Cookie") or []
                 # 跟随重定向后的真实地址：302→登录页是 Cookie 会话最典型的"拒绝"形态，
                 # 只记 status 会把它当成 200 正常响应。
                 try:
@@ -488,6 +491,7 @@ class Client:
                     pass
         except urllib.error.HTTPError as e:
             b, st, hd = e.read(), e.code, dict(e.headers)
+            set_cookie = e.headers.get_all("Set-Cookie") or []
             final = url
         except Exception as e:
             self._note_fail()
@@ -511,7 +515,8 @@ class Client:
             j = None
         r = {"status": st, "json": j, "text": txt, "len": len(b),
              "ms": int((time.time() - t0) * 1000), "headers": hd, "err": None,
-             "url_final": final, "redirected": bool(final and final != url)}
+             "url_final": final, "redirected": bool(final and final != url),
+             "set_cookie": set_cookie}
         self._capture(method, path, url, h, data, r)
         if retry_auth and token == "auto" and self._need_relogin(r):
             self.login(force=True)
@@ -522,7 +527,7 @@ class Client:
 
     def _empty(self, err, ms=0):
         return {"status": 0, "json": None, "text": "", "len": 0,
-                "ms": ms, "headers": {}, "err": err}
+                "ms": ms, "headers": {}, "err": err, "set_cookie": []}
 
     # ---------- 结果持久化 ----------
     def save_result(self, path, data):

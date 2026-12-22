@@ -135,7 +135,17 @@
     "logout_path": "/api/auth/logout",
     "check_jwt": true,
     "check_concurrent": true,
-    "check_csrf": true
+    "check_csrf": true,
+    "_jwt_wordlist": "可选：HS256 弱密钥字典文件路径，每行一个密钥；内置 127 条常见弱密钥，命中时只报告字典序号，不回显密钥本体。",
+    "jwt_wordlist": ""
+  },
+
+  "detectors": {
+    "_说明": "离线响应检测器：复用已抓响应，零请求增量，不落原始正文；误报门控按 Content-Type 与状态码分级。",
+    "enabled": true,
+    "error_leak": true,
+    "pii": true,
+    "cookie": true
   },
 
   "storage": {

@@ -7,7 +7,7 @@
     python audit.py --check              # 只校验配置，不发包
 零第三方依赖，仅用 Python 标准库。
 """
-import argparse, json, os, sys, time, traceback
+import argparse, json, os, shutil, sys, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -59,6 +59,7 @@ class Context:
         self.cleanup = {}
         self.result = {}
         self.write_changes = []
+        self._base_requests = 0
 
     def record_write(self, module, action, target, detail="", cleanup="待处理"):
         """登记一次真实写入操作，供报告生成「写入验证与环境变更」清单。
@@ -81,16 +82,23 @@ class Context:
         self._base_requests = 0
         if os.path.exists(self.result_path):
             try:
-                self.result = json.load(open(self.result_path, encoding="utf-8"))
-                self._base_requests = int(self.result.get("meta", {}).get("requests") or 0)
-                for f in self.result.get("findings", []):
-                    self.findings.add(Finding.from_dict(f))
-                self.safe_items = list(self.result.get("safe_items") or [])
-                self.cleanup = dict(self.result.get("cleanup") or {})
-                self.write_changes = list(self.result.get("write_changes") or [])
+                loaded = json.load(open(self.result_path, encoding="utf-8"))
+                # 先完整解析所有发现项，再统一提交状态；任何一步失败都不能留下
+                # 半读的 _base_requests / findings，否则下一轮请求数会翻倍。
+                items = [Finding.from_dict(f) for f in (loaded.get("findings") or [])]
+                self.result = loaded
+                self._base_requests = int(loaded.get("meta", {}).get("requests") or 0)
+                self.findings = FindingStore()
+                for f in items:
+                    self.findings.add(f)
+                self.safe_items = list(loaded.get("safe_items") or [])
+                self.cleanup = dict(loaded.get("cleanup") or {})
+                self.write_changes = list(loaded.get("write_changes") or [])
                 print("  已加载历史结果，中断项将跳过（断点续跑）")
             except Exception as e:
                 self.result = {}
+                self._base_requests = 0
+                self.findings = FindingStore()
                 print("  历史结果读取失败，重新开始:", str(e)[:80])
         self.result.setdefault("meta", {})
         m = self.result["meta"]
@@ -102,6 +110,7 @@ class Context:
         m.setdefault("write_mode", bool(self.cfg.get("scan.write_mode")))
 
     def save(self):
+        self.result.setdefault("meta", {})
         self.result["meta"]["requests"] = self._base_requests + self.client.requests_sent
         self.result["meta"]["write_mode"] = bool(self.cfg.get("scan.write_mode"))
         self.result["safe_items"] = self.safe_items
@@ -119,7 +128,7 @@ def banner():
     print("=" * 62)
 
 
-VERSION = "2.3"
+VERSION = "2.4"
 
 
 # ── --check 启动前预检 ──────────────────────────────────────────────
@@ -212,6 +221,25 @@ def _module_plan(cfg, authed_expected):
             continue
         plan.append((m, desc, "执行", ""))
     return plan
+
+
+def compute_uncovered(cfg, extra=None):
+    """基于配置开关静态判定本轮未覆盖的能力，供趋势对比识别「未复测」。
+
+    配置关闭的模块与离线检测器不会发出请求，也不会在运行时登记
+    skipped_capabilities；若不计入 uncovered_modules，其历史发现会被
+    FindingStore._diff() 误判成「已修复」。
+    """
+    out = set(extra or ())
+    for name, ekey in MODULE_ENABLED_KEY.items():
+        if not cfg.get(ekey, True):
+            out.add(name)
+    if not cfg.get("detectors.enabled", True) or \
+            not (cfg.get("detectors.error_leak", True) or cfg.get("detectors.pii", True)):
+        out.add("offline_detectors")
+    if not cfg.get("detectors.cookie", True):
+        out.add("session_security")
+    return out
 
 
 def build_check_plan(cfg):
@@ -309,6 +337,8 @@ def main():
                     help="趋势基线 result/json 文件；默认自动取 history 最新一轮")
     ap.add_argument("--no-baseline", action="store_true",
                     help="本轮不做趋势对比（覆盖 output.baseline_auto）")
+    ap.add_argument("--fresh", action="store_true",
+                    help="忽略并删除已有结果与留证，强制全量重跑（不读断点续跑）")
     args = ap.parse_args()
 
     if args.version:
@@ -358,6 +388,8 @@ def main():
         summary["趋势基线"] = "关闭（--no-baseline）"
     elif args.baseline:
         summary["趋势基线"] = "命令行 --baseline：%s" % args.baseline
+    if args.fresh:
+        summary["断点续跑"] = "关闭（--fresh 全量重跑）"
     for k, v in summary.items():
         print("    %-12s %s" % (k, v))
 
@@ -405,6 +437,25 @@ def main():
         else:
             print("  趋势基线文件不存在，本轮不做趋势对比:", bpath)
 
+    # --fresh：只清理本轮直接相关的结果与留证，不动 history 归档与用户其他报告。
+    if args.fresh:
+        ev_dir = cfg.abspath(cfg.get("evidence.dir") or os.path.join(outdir, "_evidence"))
+        removed = []
+        for p in (rfile, ev_dir):
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+                removed.append(p)
+            elif os.path.isfile(p):
+                try:
+                    os.remove(p)
+                    removed.append(p)
+                except OSError:
+                    pass
+        if removed:
+            print("\n  [--fresh] 已清理旧结果与留证，强制全量重跑：")
+            for p in removed:
+                print("    -", p)
+
     ctx = Context(cfg, None, rfile)
     ctx.load()
     resumed = ctx._base_requests > 0
@@ -416,7 +467,8 @@ def main():
     collector = detectors.ObservationCollector(
         enabled=bool(cfg.get("detectors.enabled", True)),
         scan_error=bool(cfg.get("detectors.error_leak", True)),
-        scan_pii=bool(cfg.get("detectors.pii", True)))
+        scan_pii=bool(cfg.get("detectors.pii", True)),
+        scan_cookie=bool(cfg.get("detectors.cookie", True)))
     ctx.observations = collector
 
     # 原始报文留证：报告里的 evidence 是"描述"，这里是可直接核对的原始请求/响应。
@@ -534,6 +586,11 @@ def main():
             uncovered_modules.add(name)
             print("  跳过未知模块:", name)
             continue
+        ekey = MODULE_ENABLED_KEY.get(name)
+        if ekey and not cfg.get(ekey, True):
+            uncovered_modules.add(name)
+            print("  跳过 %s（%s=false，记为未复测）" % (name, ekey))
+            continue
         print("  --- %s ---" % name)
         client.module_tag = name
         before = len(ctx.findings.items)
@@ -560,6 +617,11 @@ def main():
         m = it.get("module")
         if m and m not in ev_modules:
             uncovered_modules.add(m)
+    if not cfg.get("detectors.cookie", True):
+        ctx.result.setdefault("skipped_capabilities", []).append(
+            {"module": "session_security", "name": "Cookie 安全属性",
+             "reason": "detectors.cookie=false"})
+    uncovered_modules = compute_uncovered(cfg, uncovered_modules)
     ctx.result["meta"]["uncovered_modules"] = sorted(uncovered_modules)
     ctx.result["meta"]["circuit_events"] = client.circuit_events
     client.module_tag = ""

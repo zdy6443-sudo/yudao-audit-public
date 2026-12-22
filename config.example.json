@@ -155,7 +155,17 @@
     "check_concurrent": true,
     "check_csrf": true,
     "_csrf_path": "CSRF 探针要打在一个“本来需要鉴权”的写接口上（无 token 请求是否被拒）。留空=不做 CSRF 判定：登出接口天然匿名，拿它当探针必然误报“无 token 也能调用”。可填一个代表性写接口，如 /admin-api/system/user/create。",
-    "csrf_path": ""
+    "csrf_path": "",
+    "_jwt_wordlist": "可选：HS256 弱密钥字典文件路径，每行一个密钥；内置 127 条常见弱密钥，命中时只报告字典序号，不回显密钥本体。",
+    "jwt_wordlist": ""
+  },
+
+  "detectors": {
+    "_说明": "离线响应检测器：复用已抓响应，零请求增量，不落原始正文；误报门控按 Content-Type 与状态码分级。",
+    "enabled": true,
+    "error_leak": true,
+    "pii": true,
+    "cookie": true
   },
 
   "storage": {

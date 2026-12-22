@@ -4,7 +4,7 @@
 
 把针对单个目标的临时 Python 脚本，改造成**配置驱动、可重复使用**的安全测试框架。既适用于基于芋道（yudao / ruoyi-vue-pro）二创开发的各类管理平台（`profile=yudao`），也适用于**任何有 Swagger/OpenAPI 文档的普通系统**（`profile=generic`：Spring 自研、FastAPI、NestJS、Django 等）。
 
-**零第三方依赖**：只用 Python 标准库，无需 `pip install`。Python 3.8+ 即可。
+**零第三方依赖**：只用 Python 标准库，无需 `pip install`。Python 3.8+ 即可。当前版本 **v2.4**（见 [CHANGELOG.md](CHANGELOG.md)）。
 
 > **合法使用声明**：本工具**仅限对你拥有或有明确书面授权的系统**使用。未经授权的扫描可能违反《网络安全法》《刑法》第 285/286 条等法律法规。工具默认只读（`write_mode=false`），不内置任何默认目标。使用者须自行确保测试行为已获授权，作者与贡献者不对滥用行为承担责任。
 
@@ -729,13 +729,14 @@ python audit.py --config tests/config.mock_full.json
 
 > 请求数会随 `data/api_cases.json` 用例库归属、mock 端是否有 Cookie 等细节小幅浮动（±几次）；发现项 ID 集合才是稳定基线。
 
-**CI golden 回归**：`.github/workflows/ci.yml` 的 `golden` job 会分别启动 mock 芋道与 generic 靶场，跑 `tests/config.mock_golden.json` 与 `tests/config.generic_golden.json`，再用 `tests/compare_expect.py` 比对 `tests/expected_mock_golden.json` / `tests/expected_generic_golden.json`（发现 ID 集合、等级分布、请求数区间、覆盖接口数、置信度字段、受影响接口条目数必须全部一致）。本地复现：
+**CI golden 回归**：`.github/workflows/ci.yml` 的 `golden` job 与本地复用同一个统一入口 `tests/run_golden.py`——它自动清理 golden 产物、启动 mock 芋道与 generic 靶场、以 `--fresh --no-baseline` 全量执行，再用 `tests/compare_expect.py` 比对 `tests/expected_mock_golden.json` / `tests/expected_generic_golden.json`（发现 ID 集合、等级分布、请求数区间、覆盖接口数、置信度字段、受影响接口条目数必须全部一致）。本地复现（可连续执行多次，每次都是真实全量执行，不会读旧结果）：
 
 ```bash
-python tests/mock_server.py            # 终端 1
-python audit.py --config tests/config.mock_golden.json --no-baseline
-python tests/compare_expect.py tests/expected_mock_golden.json tests/out_mock_golden/result.json
+python tests/run_golden.py --profile all
+# 只跑单分支：--profile mock 或 --profile generic
 ```
+
+需要单独手工验证断点续跑时，对同一输出目录连续执行两次 `python audit.py --config tests/config.mock_golden.json --no-baseline`；加 `--fresh` 可随时强制清掉旧结果与留证、全量重跑。
 
 同时会生成 `data/api_cases.json`（用例库）和 `data/review_api_cases.md`（用例表）。报告输出到 `reports/mock_full/`。
 
