@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core.config import Config, ROOT
 from core.client import Client
 from core.findings import FindingStore, Finding
-from core import trend, html_report
+from core import defense, trend, html_report
 from core.evidence import Evidence
 from modules.web_basics import WebBasicsModule
 from modules.auth import AuthModule
@@ -24,12 +24,14 @@ from modules.nuclei_scan import NucleiModule
 from modules.api_discovery import ApiDiscoveryModule
 from modules.swagger_cases import SwaggerCasesModule
 from modules.method_auth import MethodAuthModule
+from modules.bypass import BypassModule
 from modules.idor import IDORModule
 from modules.param_fuzz import ParamFuzzModule
 from modules.session_security import SessionSecurityModule
 from modules.cross_account import CrossAccountModule
 from modules.attack_path import AttackPathModule
 from modules.schema_fuzz import SchemaFuzzModule
+from modules.ext_wapiti import ExtWapitiModule
 
 MODULES = {
     "web_basics": WebBasicsModule,
@@ -38,6 +40,7 @@ MODULES = {
     "api_discovery": ApiDiscoveryModule,
     "swagger_cases": SwaggerCasesModule,
     "method_auth": MethodAuthModule,
+    "bypass": BypassModule,
     "idor": IDORModule,
     "cross_account": CrossAccountModule,
     "param_fuzz": ParamFuzzModule,
@@ -46,6 +49,7 @@ MODULES = {
     "nuclei": NucleiModule,
     "attack_path": AttackPathModule,
     "schema_fuzz": SchemaFuzzModule,
+    "ext_wapiti": ExtWapitiModule,
 }
 
 
@@ -123,12 +127,12 @@ class Context:
 def banner():
     print("=" * 62)
     print(" API 安全审计工具  v%s" % VERSION)
-    print(" 配置驱动 / 低并发 / 断点续跑 / 14 模块（默认 12 + 1 需双账号 + 1 可选） / 核心零第三方依赖")
+    print(" 配置驱动 / 低并发 / 断点续跑 / 16 模块（默认 13 + 1 需双账号 + 2 可选外接） / 核心零第三方依赖")
     print(" profile=yudao 适配芋道二创；profile=generic 适配任意带 Swagger 的平台")
     print("=" * 62)
 
 
-VERSION = "2.4"
+VERSION = "2.5"
 
 
 # ── --check 启动前预检 ──────────────────────────────────────────────
@@ -142,6 +146,7 @@ MODULE_DESC = {
     "swagger_cases": "Swagger/OpenAPI 用例生成",
     "api_probe": "接口三态探测 / 注入 / SSRF",
     "method_auth": "同路径多方法越权",
+    "bypass": "路径变体鉴权绕过（只读 GET）",
     "idor": "越权读他人资源 / 切租户",
     "cross_account": "双账号交叉越权",
     "param_fuzz": "SQLi/XSS/命令注入 Fuzz",
@@ -150,12 +155,14 @@ MODULE_DESC = {
     "nuclei": "nuclei 已知漏洞模板（外挂）",
     "attack_path": "真实攻击路径复现",
     "schema_fuzz": "OpenAPI 属性测试（可选依赖）",
+    "ext_wapiti": "外接引擎 Wapiti 页面级 DAST（可选）",
 }
 # 模块 -> 配置里的 enabled 开关；未列出的模块没有独立开关（由是否在 modules 里决定）
 MODULE_ENABLED_KEY = {
     "api_discovery": "discovery.enabled",
     "swagger_cases": "swagger_cases.enabled",
     "method_auth": "method_auth.enabled",
+    "bypass": "bypass.enabled",
     "idor": "idor.enabled",
     "cross_account": "cross_account.enabled",
     "param_fuzz": "param_fuzz.enabled",
@@ -163,6 +170,7 @@ MODULE_ENABLED_KEY = {
     "storage": "storage.enabled",
     "attack_path": "attack_path.enabled",
     "schema_fuzz": "schema_fuzz.enabled",
+    "ext_wapiti": "ext_wapiti.enabled",
 }
 # 强依赖登录态的模块：匿名态下会自动跳过或空跑（与 README 1.2 口径一致）
 AUTH_REQUIRED = ("idor", "cross_account", "param_fuzz", "session_security")
@@ -212,6 +220,16 @@ def _module_plan(cfg, authed_expected):
                 plan.append((m, desc, "跳过", "未安装 schemathesis（python -m pip install schemathesis）"))
             else:
                 plan.append((m, desc, "执行", "schemathesis %s" % (sch.get("version") or "")))
+            continue
+        if m == "ext_wapiti":
+            from core import exttools
+            exe = exttools.locate(cfg.get("ext_wapiti.exe_path") or "",
+                                  ("wapiti", "wapiti.exe", "wapiti3"))
+            if not exe:
+                plan.append((m, desc, "跳过",
+                             "未找到 wapiti（安装：python -m pip install wapiti3）"))
+            else:
+                plan.append((m, desc, "执行", "外接引擎 %s" % os.path.basename(exe)))
             continue
         if m in AUTH_REQUIRED and not authed_expected:
             plan.append((m, desc, "空跑", "需登录态；当前匿名态下会跳过或空跑"))
@@ -625,6 +643,8 @@ def main():
     ctx.result["meta"]["uncovered_modules"] = sorted(uncovered_modules)
     ctx.result["meta"]["circuit_events"] = client.circuit_events
     client.module_tag = ""
+    # 防守验证矩阵（以攻代防）：把攻击/探测类模块的请求结果归为防守动作。
+    ctx.result["defense_matrix"] = defense.build(client.defense_log, uncovered_modules)
 
     # 留证落盘：放在所有模块跑完之后、生成报告之前，
     # 这样报告里才能给出"本轮留证 N 条"以及文件位置。
@@ -653,7 +673,9 @@ def main():
                              skipped=ctx.result.get("skipped_capabilities"),
                              evidence=ev_info,
                              oob=ctx.result.get("oob"),
-                             uncovered_modules=uncovered_modules)
+                             uncovered_modules=uncovered_modules,
+                             defense=ctx.result.get("defense_matrix"),
+                             bypass=ctx.result.get("bypass"))
     with open(report, "w", encoding="utf-8") as f:
         f.write(md)
     ctx.result["meta"]["end"] = time.strftime("%Y-%m-%d %H:%M:%S")

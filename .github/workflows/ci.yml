@@ -37,7 +37,7 @@ jobs:
       - name: Run verdict unit tests (26 cases, zero dependencies)
         run: python tests/test_judge.py
 
-      - name: Run HTML report unit tests (19 cases, zero dependencies)
+      - name: Run HTML report unit tests (26 cases, zero dependencies)
         run: python tests/test_html_report.py
 
       - name: Run detector and finding-model unit tests (8 cases, zero dependencies)
@@ -47,6 +47,12 @@ jobs:
         run: |
           python tests/test_resume.py
           python tests/test_uncovered.py
+
+      - name: Run defense matrix and bypass matrix unit tests (9 cases, zero dependencies)
+        run: python tests/test_defense.py
+
+      - name: Run external engine adapter unit tests (7 cases, zero dependencies)
+        run: python tests/test_exttools.py
 
       - name: Pre-flight check with minimal config (must not send requests)
         run: python audit.py --config config.minimal.json --check

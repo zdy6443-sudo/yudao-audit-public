@@ -4,7 +4,7 @@
 
 把针对单个目标的临时 Python 脚本，改造成**配置驱动、可重复使用**的安全测试框架。既适用于基于芋道（yudao / ruoyi-vue-pro）二创开发的各类管理平台（`profile=yudao`），也适用于**任何有 Swagger/OpenAPI 文档的普通系统**（`profile=generic`：Spring 自研、FastAPI、NestJS、Django 等）。
 
-**零第三方依赖**：只用 Python 标准库，无需 `pip install`。Python 3.8+ 即可。当前版本 **v2.4**（见 [CHANGELOG.md](CHANGELOG.md)）。
+**核心零第三方依赖**：内置模块只用 Python 标准库即可运行，无需 `pip install`，Python 3.8+ 即可。可选外接引擎（`schemathesis` / `Wapiti` / `nuclei`）按需自行安装，未安装会自动跳过并登记到「本轮未覆盖的能力」。当前版本 **v2.5**（见 [CHANGELOG.md](CHANGELOG.md)）。
 
 > **合法使用声明**：本工具**仅限对你拥有或有明确书面授权的系统**使用。未经授权的扫描可能违反《网络安全法》《刑法》第 285/286 条等法律法规。工具默认只读（`write_mode=false`），不内置任何默认目标。使用者须自行确保测试行为已获授权，作者与贡献者不对滥用行为承担责任。
 
@@ -26,7 +26,7 @@
 
 | 视角 | 需要的输入 | 能覆盖什么 | 适用场景 |
 |---|---|---|---|
-| **认证灰盒** | 管理员账号密码或 token | 默认 12 个模块，含越权、注入、会话安全；另可开启跨企业越权（`cross_account`）与可选 `schema_fuzz`，共 14 个 | 常规上线前审计、版本间回归 |
+| **认证灰盒** | 管理员账号密码或 token | 默认 13 个模块，含越权、注入、会话安全、路径变体绕过；另可开启 `cross_account`、`schema_fuzz`、`ext_wapiti`，共 16 个 | 常规上线前审计、版本间回归 |
 | **匿名黑盒** | 只要 IP 和端口 | 弱口令、RPC 匿名暴露、路径穿越、短信轰炸、用户名枚举、配置基线、nuclei 未授权面 | 模拟真实外部攻击者；手上没有账号时 |
 | **写入验证** | 账号 + 测试前基线快照 | 在认证灰盒之上真实上传/写入，把「疑似」变成「确凿」 | 需要危害闭环、研发愿意配合重建环境 |
 
@@ -168,7 +168,7 @@ python audit.py --no-baseline            # 本轮不做趋势对比
 
 ```
 D:\yudao-audit\
-├── audit.py                    启动入口（14 个模块注册 / 熔断冷却 / 断点续跑）
+├── audit.py                    启动入口（16 个模块注册 / 熔断冷却 / 断点续跑）
 ├── config.json                 你的配置（含账号密码，勿外传）
 ├── config.minimal.json         ★ 最小配置：复制改 base_url 即可跑（推荐起点）
 ├── config.example.json         带全部字段说明的芋道配置模板
@@ -178,9 +178,11 @@ D:\yudao-audit\
 ├── README.md
 ├── core\
 │   ├── config.py               配置加载、合并与校验
-│   ├── client.py               HTTP 客户端（节流/熔断/登录/token 识别）
+│   ├── client.py               HTTP 客户端（节流/熔断/登录/token 识别/防守矩阵采集）
 │   ├── cases.py                Swagger 用例库读取（下游模块共用）
-│   └── findings.py             发现项 / CVSS / 报告生成 / 趋势对比
+│   ├── defense.py              ★ 防守验证矩阵（以攻代防：请求结果→防守动作归类）
+│   ├── exttools.py             外接引擎适配层（定位/超时/调用，可选外部工具）
+│   ├── findings.py             发现项 / CVSS / 报告生成 / 趋势对比
 ├── modules\
 │   ├── base.py                 模块基类（路径归一 / 变更登记）
 │   ├── web_basics.py           响应头 / CORS / 敏感路径 / 端口 / 前端密钥
@@ -189,11 +191,13 @@ D:\yudao-audit\
 │   ├── swagger_cases.py        ★ Swagger 文档 → 结构化接口用例
 │   ├── api_probe.py            接口三态探测 / 匿名取证 / 排序注入 / SSRF
 │   ├── method_auth.py          ★ HTTP 方法维度鉴权
+│   ├── bypass.py               ★ 绕过对抗矩阵：路径变体（只读 GET）探测鉴权绕过
 │   ├── idor.py                 ★ IDOR / 跨租户越权
 │   ├── param_fuzz.py           ★ 参数级 Fuzz（注入/XSS/遍历/SSTI）
 │   ├── session_security.py     ★ 会话安全（JWT/登出/并发/CSRF）
 │   ├── storage.py              MinIO 匿名桶 / 预签名上传 / 写入验证
 │   ├── nuclei_scan.py          nuclei 已知 CVE / 暴露面扫描
+│   ├── ext_wapiti.py           外接引擎 Wapiti 适配（可选，非默认模块）
 │   └── attack_path.py          ★ 真实攻击路径复现（5 项）
 ├── data\
 │   ├── api_paths.default.json  1111 条芋道通用接口清单（兜底，非某环境专属）
@@ -203,7 +207,9 @@ D:\yudao-audit\
 ├── tests\
 │   ├── mock_server.py          本地 mock 芋道平台（含可复现漏洞，仅自测）
 │   ├── config.mock.json        基础自测配置
-│   ├── config.mock_full.json   ★ 默认 12 模块自测配置
+│   ├── config.mock_full.json   ★ 默认 13 模块自测配置
+│   ├── run_golden.py           ★ CI/本地共用的 golden 回归统一入口
+│   ├── expected_mock_golden.json / expected_generic_golden.json   golden 期望集
 │   ├── mock_generic_server.py  本地 mock 非芋道平台
 │   ├── config.generic.json     非芋道自测配置
 │   └── nuclei_templates/       自测用 nuclei 命中模板
@@ -256,7 +262,7 @@ D:\yudao-audit\
 | `api_limit` | 限制探测条数，`0` 为全量 | `0` |
 | `js_dir` | 前端 JS 目录，用于硬编码密钥扫描；留空跳过 | 空 |
 | `probe_prefix` / `probe_mobile_prefix` | 探针账号前缀 / 手机号前缀 | `yaprobe` / `139` |
-| `modules` | 要执行的模块列表（见第 4 节，共 14 个） | 默认 12 个（跨企业越权与可选依赖模块需按需开启） |
+| `modules` | 要执行的模块列表（见第 4 节，共 16 个） | 默认 13 个（`cross_account` / `schema_fuzz` / `ext_wapiti` 需按需开启） |
 | `bruteforce_count` | 登录失败测试次数 | `6` |
 | `sort_injection_sample` | 排序注入抽样条数 | `30` |
 | `ssrf_paths` | SSRF 探测接口；留空用内置芋道清单 | 空 |
@@ -271,11 +277,13 @@ D:\yudao-audit\
 | `discovery` | `swagger_paths` / `max_pages` / `path_prefixes` / `extract_from_js` / `merged_file` | 从 Swagger 与前端 JS 提取接口路径；`timeout` 控制慢服务请求超时；合并结果供 `api_probe` 使用 |
 | `swagger_cases` | `doc_paths` / `base_url` / `timeout` / `discover_config` / `swagger_file` / `case_file` / `max_cases` | 读文档生成用例；文档在独立服务时填 `base_url`；拿不到在线文档时用 `swagger_file` 指向本地 JSON；大文档把 `timeout` 调到 20~30 |
 | `method_auth` | `sample` / `methods` / `use_cases` / `probe_paths` | 多方法三态探测；`use_cases=true` 时用文档声明的方法集，`probe_paths` 留空则自动挑选 |
+| `bypass` | `sample` / `paths` / `variants` | 路径变体绕过（只读 GET）；默认对 `api_probe` 判为受保护（gated）的接口做差分 |
 | `idor` | `resource_paths` / `cross_tenant` / `tenant_ids` / `sample_ids` | 双探针账号交叉读取 + 切换租户 ID；`cross_tenant=false` 只测用户维度越权 |
 | `param_fuzz` | `sample` / `categories` / `use_cases` / `param_names` / `case_param_limit` | 五类 payload；`use_cases=true` 时用文档真实参数名，`categories` 可只保留关心类别 |
 | `session` | `check_jwt` / `check_concurrent` / `check_csrf` / `logout_path` / `csrf_path` | 会话安全开关；登出测试后自动重新登录恢复 token。`csrf_path` 留空=不做 CSRF 判定（见下） |
 | `storage` | `enabled` / `minio_url` / `bucket` / `presign_path` / `presign_names` | 对象存储专项；URL 与桶留空时从预签名接口自动识别 |
 | `attack_path` | 见下表 | 真实攻击路径复现，5 项可逐项开关 |
+| `ext_wapiti` | `exe_path` / `modules` / `level` / `max_scan_time` / `use_auth` | 可选外接引擎（需显式加入 `scan.modules`）；未安装自动跳过并登记未覆盖能力 |
 
 **`attack_path` 配置项**（来源：第三方渗透报告 + pet-server 入侵事件）：
 
@@ -343,7 +351,7 @@ D:\yudao-audit\
 | `checks` | 检查集，留空用默认 | 空 |
 | `allow_write_methods` | 是否测 POST/PUT/DELETE/PATCH；**默认只测 GET/HEAD/OPTIONS** | `false` |
 
-这是**唯一需要装第三方库的模块**（schemathesis，OpenAPI 属性测试：按 schema 生成合法/违规值，专打 `param_fuzz` 按参数名猜不到的位置）。注意两点：
+这是内置模块中**需要装第三方库的模块**（schemathesis，OpenAPI 属性测试：按 schema 生成合法/违规值，专打 `param_fuzz` 按参数名猜不到的位置）。注意两点：
 
 - **只在源码 + Python 下可用**：exe 版 `sys.executable` 指向 exe 自身，`-m schemathesis` 调不起来。装的时候必须装到**运行 `audit.py` 的同一个 Python 环境**：
   ```bash
@@ -355,11 +363,47 @@ D:\yudao-audit\
 
 > `swagger_cases` 那个读 OpenAPI 文档、自动生成用例的模块**不是**可选依赖——它是纯标准库实现，下载项目即用，别和这里的 `schema_fuzz` 搞混。
 
+### bypass（路径变体绕过，默认启用）
+
+对匿名访问被拒（HTTP 401/403 或业务码 401/403）的受保护接口，用**只读 GET** 构造解析差异变体，识别「鉴权按规范路径匹配、后端路由按变体路径放行」的绕过：
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `enabled` | 是否启用 | `true` |
+| `paths` | 指定受保护接口路径；留空自动取 `api_probe` 判定为 gated 的接口 → `idor.resource_paths` → `method_auth.probe_paths` → 已发现接口 | 空 |
+| `sample` | 最多取几条候选路径做变体测试；`0` 不限 | `6` |
+| `variants` | 变体集合：`trailing_slash`（末尾 `/`）、`dot_json`（`.json` 后缀）、`semicolon`（`;.json`）、`double_slash`（`//`）、`dot_segment`（`/./`）、`case`（大小写） | 全部 |
+
+命中条件严格：变体必须返回 2xx **且**是非空 JSON 业务数据（HTML/SPA 回退页、错误壳、业务码 401/403 都不算），产出 `BYP-01`（高危）。自动跳过 `scan.skip_path_regex` 的危险路径与登录/验证码接口；只发 GET，不带请求体与 Cookie。
+
+### ext_wapiti（外接引擎，可选，不默认启用）
+
+成熟 Python 黑盒扫描器 **Wapiti3** 的适配，补齐内置模块偏 API 的页面/表单级攻击面（SQLi / XSS / SSRF / XXE / 开放重定向 / CRLF 等）。**必须在 `scan.modules` 中显式加入 `"ext_wapiti"` 才执行**。
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `enabled` | 是否启用 | `true` |
+| `exe_path` | wapiti 可执行文件路径；留空从 `PATH` 查找 `wapiti` / `wapiti.exe` | 空 |
+| `scope` | 扫描范围（`folder` 只扫目标同目录） | `folder` |
+| `level` | Wapiti 攻击级别：`1` 保守 / `2` 更激进 | `1` |
+| `modules` | Wapiti 攻击模块子集（逗号分隔），可加 `blindsql,exec,file` 等 | `sql,xss,ssrf,xxe,redirect,crlf` |
+| `request_timeout` / `max_scan_time` / `max_attack_time` / `timeout` | 单请求超时 / 扫描上限 / 单模块上限 / 进程硬超时（秒）；0 表示跟随或自动 | `0` / `120` / `15` / `0` |
+| `use_auth` | 带上当前登录态（Authorization 头或 Cookie）扫描；凭据只经进程参数传递，不落盘 | `true` |
+| `extra_args` | 透传给 wapiti 的额外参数数组 | `[]` |
+
+```bash
+# 示例：Python 3.8~3.10 建议装 3.0.4；3.12+ 装最新版（3.11 暂无可用版本时可换用 3.10/3.12）
+python -m pip install "wapiti3==3.0.4"
+# 然后把 "ext_wapiti" 加进 scan.modules，并将 scan.timeout 等保持合理值
+```
+
+行为约定：未安装或执行失败不会让整轮失败，只登记到「本轮未覆盖的能力」；输出 JSON 报告留档到 `<output.dir>/ext_wapiti/`；发现项按类别产出 `WAP-SQL` / `WAP-XSS` 等（等级取该类最高 `level`：4 严重 / 3 高危 / 2 中危 / 1 低危），**只摘录方法/路径/参数/说明**，不转载可能含凭据的 `http_request` / `curl_command`。
+
 ---
 
-## 4. 十四个模块分别测什么
+## 4. 十六个模块分别测什么
 
-共 14 个模块：默认配置启用 12 个，`cross_account`（需两个不同企业账号）与 `schema_fuzz`（可选依赖，需装 schemathesis）按需开启。
+共 16 个模块：默认配置启用 13 个，`cross_account`（需两个不同企业账号）、`schema_fuzz`（需装 schemathesis）与 `ext_wapiti`（需装 wapiti3，且要显式加入 `scan.modules`）按需开启。
 
 | 模块 | 测试内容 | 产出发现 |
 |---|---|---|
@@ -369,6 +413,7 @@ D:\yudao-audit\
 | `swagger_cases` | ★ 读 Swagger/OpenAPI 生成结构化用例：方法、路径、参数、请求体 | SWG-01 |
 | `api_probe` | 接口 admin/匿名三态探测、匿名取证、排序字段 SQL 注入、SSRF | API-01 ～ API-04 |
 | `method_auth` | ★ 同路径 GET/POST/PUT/DELETE/PATCH 多方法探测，找「GET 拦截但写方法放行」 | AUTH-03 |
+| `bypass` | ★ **绕过对抗矩阵**：对匿名被拒的受保护接口做只读 GET 路径变体（`/`、`.json`、`;.json`、`//`、`/./`、大小写）差分，找鉴权与路由解析不一致 | BYP-01 |
 | `idor` | ★ 双探针账号交叉读他人资源 + 切换 tenant-id 越权，自动清理账号 | IDOR-01 / IDOR-02 |
 | `cross_account` | ★ 两个不同企业账号交叉访问，验证跨企业越权（需配账号 B） | IDOR-01 |
 | `param_fuzz` | ★ SQL 注入 / XSS / 命令注入 / 路径遍历 / SSTI，带 baseline 误报抑制 | FUZZ-01 ～ |
@@ -377,6 +422,7 @@ D:\yudao-audit\
 | `nuclei` | 已知 CVE、暴露面板、技术指纹、错误配置（社区模板） | NUC-01 ～ |
 | `attack_path` | ★ 真实攻击路径复现：文件接口路径穿越、同族弱口令登录、RPC 内部接口匿名暴露、短信轰炸、用户名枚举 | AP-01 ～ AP-05 |
 | `schema_fuzz` | ★ **可选依赖**：用 schemathesis 按 OpenAPI schema 生成合法/违规值，检查契约违背（5xx、状态码、Content-Type、响应 schema）。违规值不看参数名，能打到 `param_fuzz` 猜不到的位置 | SF-01 ～ |
+| `ext_wapiti` | ★ **可选外接引擎**：调用 Wapiti3 补齐页面/表单参数级 SQLi / XSS / SSRF / XXE / 重定向 / CRLF 等攻击面；需显式加入 `scan.modules`，未安装自动跳过 | WAP-SQL / WAP-XSS 等 |
 
 `attack_path` 的检测项来自两份真实材料：第三方渗透测试报告（汉中市物联网消防）和 pet-server 入侵事件排查报告。其中**文件接口路径穿越读 `/etc/passwd`** 和**同族弱口令登录**是攻击者真实打穿的入口，原 11 个模块的 `param_fuzz` 只打 query 参数、`auth` 只测失败锁定，都覆盖不到——这个模块补的就是这两个盲点。配置段 `attack_path.*` 可逐项开关；匿名测试建议关闭 `check_sms_bomb`（会真实发短信）和 `check_weak_password` / `check_user_enum`（需要交互或易触发计数）。
 
@@ -388,7 +434,9 @@ D:\yudao-audit\
 "modules": ["web_basics", "api_probe"]
 ```
 
-**推荐执行顺序**：`api_discovery`（前端 JS 挖路径）和 `swagger_cases`（文档生成用例）要放在 `api_probe` / `method_auth` / `param_fuzz` 之前——后三者会消费前两者的产出；`session_security` 的登出测试在模块末尾会自动重新登录，因此放在 `storage` / `nuclei` 之前也安全。默认配置已经排好序。
+**推荐执行顺序**：`api_discovery`（前端 JS 挖路径）和 `swagger_cases`（文档生成用例）要放在 `api_probe` / `method_auth` / `bypass` / `param_fuzz` 之前——后四者会消费前两者的产出；`bypass` 优先使用 `api_probe` 判定为 gated 的接口；`ext_wapiti` 是独立外接进程，不依赖模块顺序；`session_security` 的登出测试在模块末尾会自动重新登录，因此放在 `storage` / `nuclei` 之前也安全。默认配置已经排好序。
+
+**防守验证矩阵（以攻代防）**：`core/defense.py` 在扫描过程中只做"归类"不发包：把攻击/探测类模块（`auth` / `api_probe` / `method_auth` / `bypass` / `idor` / `cross_account` / `param_fuzz` / `session_security` / `storage` / `attack_path`）经客户端发出的每次请求，按目标返回的防守动作归为 401/403/429/跳转登录/404/参数被拒/放行 2xx/5xx/未送达，并区分**匿名请求**与**登录态探测**。它回答的不是"有没有漏洞"，而是"防线有没有反应、反应得对不对"：匿名拦截率才是无凭据攻击者面对的真实强度；「放行」只代表请求到达业务，不等于漏洞；5xx 与未送达（status=0）绝不算防守生效。结果写入 `result.defense_matrix`，并在 Markdown 与 HTML 报告的「防守验证矩阵」章节展示。
 
 **CSRF 为什么默认不判**：判定逻辑是"带 `Origin`、不带 token 的写请求若成功，说明缺 CSRF 防护"。这要求探针打在一个**本来需要鉴权**的写接口上。早期的实现拿 `logout_path` 当探针，而登出接口天然匿名——于是必然得出"无 token 也能调用"，这是个必然误报（芋道基线里的 SESS-04 就是这么来的，已修）。现在要求显式配置 `session.csrf_path`（例如 `/admin-api/system/user/create`），没配就在报告「安全项」里写明未验证。
 
@@ -425,7 +473,7 @@ D:\yudao-audit\
 
 对应新增单测在 `tests/test_judge.py` 的 `[6]`（现 26/26 通过）。
 
-**能力边界**：这 14 个模块（默认启用 12 个）覆盖了「配置基线 + 认证 + 接口面 + 鉴权 + 越权 + 注入 + 会话 + 对象存储 + 已知漏洞 + 真实攻击路径复现」，足以支撑上线前的常规安全测试。它仍不替代完整的人工渗透——业务逻辑漏洞（支付金额篡改、审批流绕过）、完整利用链（盲注逐字符提取、二阶注入）、需要 DNS 回调或目标出网可达的盲打场景（OOB 目前只支持 HTTP 回调，且要求目标能回连扫描机，见 9.7）、多步骤有状态流程（加购物车→下单→支付）都不在自动覆盖范围内。
+**能力边界**：这 16 个模块（默认启用 13 个，另含外接引擎适配）覆盖了「配置基线 + 认证 + 接口面 + 鉴权 + 路径解析绕过 + 越权 + 注入 + 会话 + 对象存储 + 已知漏洞 + 真实攻击路径复现」，并增加了「防守验证矩阵」用于验证防线拦截是否生效。它仍不替代完整的人工渗透——业务逻辑漏洞（支付金额篡改、审批流绕过）、完整利用链（盲注逐字符提取、二阶注入）、需要 DNS 回调或目标出网可达的盲打场景（OOB 目前只支持 HTTP 回调，且要求目标能回连扫描机，见 9.7）、多步骤有状态流程（加购物车→下单→支付）都不在自动覆盖范围内。
 
 ### 写入验证模式（scan.write_mode）
 
@@ -506,10 +554,12 @@ D:\yudao-audit\
 1. **执行摘要**——等级计数、风险加权分（严重×10 / 高危×7 / 中危×4 / 低危×2）、与基线的新增/修复/仍存在/未复测概览
 2. **漏洞详情**——每条含 CVSS v3.1 向量、CWE 编号、OWASP API Top 10 编号、**置信度**（confirmed / likely / tentative）、**证据类型**（oob / reflection / timing / status / error / config）、**受影响接口表**（方法/路径/状态码/说明）、描述、验证过程与证据、危害、修复方案；同规则多接口命中会合并为一条结论并汇总影响面，不再丢掉后续命中
 3. **已验证安全项（正向结论）**——通过了的检查项，按编号去重
-4. **对研发有帮助的信息**——来自 `output.dev_notes`
-5. **风险趋势对比**——配置了 `baseline_file` 才出现；本轮未实际执行的模块，其历史发现单列「未复测」，**不会误判为已修复**
-6. **写入验证与环境变更**——模式状态 + 逐条变更表（时间/模块/动作/目标/说明/清理状态）
-7. **测试环境恢复说明**——探针清理情况 + 给开发的重建提示
+4. **防守验证矩阵（以攻代防）**——攻击/探测类请求按防守动作归类：明确拦截（401/403/429/跳转登录）、放行 2xx、5xx、未送达；区分匿名与登录态，给出匿名拦截率与逐模块明细；口径写明「放行 ≠ 漏洞、未送达 ≠ 防守生效」
+5. **绕过对抗矩阵（解析差异）**——受保护接口 × 路径变体的差分表：哪些变体仍被拒、哪些命中绕过（`BYP-01` 详情同时进入漏洞详情）
+6. **对研发有帮助的信息**——来自 `output.dev_notes`；另有「本轮未覆盖的能力」「证据留存与复现」「带外回调通道（OOB）」等章节按条件出现
+7. **风险趋势对比**——配置了 `baseline_file` 才出现；本轮未实际执行的模块，其历史发现单列「未复测」，**不会误判为已修复**
+8. **写入验证与环境变更**——模式状态 + 逐条变更表（时间/模块/动作/目标/说明/清理状态）
+9. **测试环境恢复说明**——探针清理情况 + 给开发的重建提示
 
 ### HTML 可视化报告（汇报/评审用）
 
@@ -519,6 +569,7 @@ D:\yudao-audit\
 - **启动前预检 vs 实际执行**：与 `python audit.py --check` 同源的静态预检表格，逐模块对照「预检状态/依据」与「实际发包数/耗时」，标出符合预期与偏差（偏差常见于运行时熔断、链路失败或文档缺失；断点续跑时已完成模块不重复发包，不计为偏差）；
 - **可视化图表**：风险等级环形图、模块请求分布、HTTP 状态码分布、七态判定分布、响应耗时（平均/P50/P95）与 HTTP 方法构成、多轮风险趋势折线（基于 `history/` 归档自动累计）；
 - **可筛选接口清单**：按 方法+路径 去重，展示所属模块、请求次数、主状态码、平均/最大耗时，支持关键词搜索与模块/状态码筛选；
+- **防线视角**：「防守验证矩阵」卡片展示攻击/探测请求的防守动作分布、匿名拦截率与逐模块明细；「绕过对抗矩阵」卡片展示受保护接口 × 路径变体的测试次数与命中绕过数；
 - **下钻明细**：发现项卡片（含 CVSS/CWE、置信度、证据类型、受影响接口表可折叠查看、证据、修复方案）、已验证安全项、未覆盖能力、模块执行明细、证据留存与环境恢复。
 
 所有数字均从本轮真实结果与脱敏留证实算，页面上显式标注计数口径（**路径数、用例数、请求数不同量纲，不可相减**；`status=0` 未送达不计为安全）。「本轮未覆盖的能力」在 HTML 中同样醒目呈现，不因视觉美化而隐藏覆盖盲区。不需要时可设 `output.html_report = false` 关闭。
@@ -704,7 +755,7 @@ python audit.py --config tests/config.oob.json   # 终端 2，输出目录 tests
 
 ## 10. 框架自测（可选）
 
-项目自带一个本地 mock 芋道平台，刻意植入了多处漏洞，用于验证默认 12 个模块能否正确检测，不碰任何真实目标：
+项目自带一个本地 mock 芋道平台，刻意植入了多处漏洞，用于验证默认 13 个模块能否正确检测，不碰任何真实目标：
 
 ```bash
 # 终端 1：启动 mock 服务
@@ -714,11 +765,12 @@ python tests/mock_server.py
 python audit.py --config tests/config.mock_full.json
 ```
 
-预期结果：约 227 次请求，生成 20 项发现（含离线检测器与会话检测新增的 4 项），覆盖默认 12 个内置模块：
+预期结果：约 239 次请求，生成 21 项发现（含离线检测器与会话检测新增的 4 项，以及路径变体绕过 BYP-01），覆盖默认 13 个内置模块：
 
 - `api_discovery` 从前端 JS 发现 8 条路径
 - `swagger_cases` 从 OpenAPI v3 文档解析出 5 条用例（含方法/参数/请求体 `$ref`）
 - `method_auth` 用文档声明的方法集，检出 5 处写方法匿名放行
+- `bypass` 对匿名被拒的 `/admin-api/system/user/get` 做 6 种路径变体差分，检出 `.json` 后缀绕过鉴权（BYP-01，高危）；其余变体仍被拒
 - `param_fuzz` 用文档真实参数名，检出 SQL 注入特征回显
 - `idor` 检出低权限账号可越权读他人资源
 - `session_security` 检出 JWT 敏感字段（SESS-02）、登出后旧凭据仍有效（SESS-03）、Cookie 属性缺失（SESS-05）、JWT HS256 弱密钥（SESS-06）；CSRF 需配置 `session.csrf_path` 才会判定

@@ -66,7 +66,8 @@ macOS / Linux 把第 1 步的 `copy` 换成 `cp`，Python 命令换成 `python3`
 | 登录失败就退出 | 匿名模式别填真实账号；或设 `scan.continue_without_login=true` |
 | 报告里很多模块"空跑" | 匿名态下需要登录的模块会跳过，属正常；要覆盖就得走认证灰盒 |
 | 想测 OpenAPI 属性测试（schema_fuzz） | 需 Python 环境 `python -m pip install schemathesis`，装完 `--check` 会显示"已启用"；不装会自动跳过 |
+| 想测外接引擎 WAPITI（ext_wapiti） | 需 Python 3.10~3.11 环境 `python -m pip install wapiti3`，并显式加入 `scan.modules`；未安装只登记未覆盖能力，不影响其他模块 |
 
 ## 更多
 
-字段含义、14 个模块分别测什么、换平台适配、安全边界与自测方法，见 [README.md](README.md)。
+字段含义、16 个模块（默认启用 13 个）分别测什么、换平台适配、安全边界与自测方法，见 [README.md](README.md)。

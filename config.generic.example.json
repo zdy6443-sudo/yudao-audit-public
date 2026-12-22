@@ -2,7 +2,6 @@
   "_说明": "非芋道平台模板（Spring 自研 / FastAPI / NestJS / Django 等）。复制为 config.json 后填写即可。",
   "_安全提示": "配置含明文密码或 token，请勿外传或提交公开仓库。",
   "_适用前提": "目标能访问到 Swagger/OpenAPI JSON（/v3/api-docs、/openapi.json、/swagger.json 等）；若已关闭文档，用 swagger_file 指向本地导出的 JSON。",
-
   "target": {
     "profile": "generic",
     "base_url": "http://your-domain.example.com:8080",
@@ -13,22 +12,26 @@
     "password": "换成你自己的密码",
     "_token": "另一种方式：填入已有 token（如从浏览器复制），则完全不调用登录接口。",
     "token": "",
-
     "_登录": "按目标实际登录接口填写。login_body 支持 {username} / {password} / {tenant_id} 占位。",
     "login_path": "/api/auth/login",
     "login_method": "POST",
     "login_format": "json",
     "login_body": {},
-    "_login_body_示例_form": {"username": "{username}", "password": "{password}"},
-    "_login_body_示例_嵌套": {"account": "{username}", "pwd": "{password}", "device": "web"},
+    "_login_body_示例_form": {
+      "username": "{username}",
+      "password": "{password}"
+    },
+    "_login_body_示例_嵌套": {
+      "account": "{username}",
+      "pwd": "{password}",
+      "device": "web"
+    },
     "_token_path": "登录响应里 token 的位置。不确定就留空，程序会依次尝试 data.accessToken / accessToken / data.token / token / access_token 等。",
     "token_path": "",
     "login_headers": {},
-
     "_认证头": "auth_scheme 留空则直接放 token 原值，例如 X-Token: <token>。",
     "auth_header": "Authorization",
     "auth_scheme": "Bearer",
-
     "_会话模式": "cookie=传统站点（登录返回 302+Set-Cookie，响应体里没有 token，如 JSESSIONID）；token=只发认证头；auto=两者都维护。",
     "session_mode": "auto",
     "_会话Cookie名": "cookie 模式下认定会话的 Cookie 名，如 JSESSIONID、SESSION；留空则 2xx 且 Cookie 非空即算登录成功。",
@@ -37,17 +40,14 @@
     "proxy": "",
     "_代理直连名单": "逗号分隔，精确或后缀匹配 host，不支持端口/通配符。",
     "proxy_bypass": "127.0.0.1,localhost",
-
     "_权限接口": "用于判断登录态是否有效；留空则自动从 Swagger 里挑一个 GET 接口。",
     "permission_path": "",
     "_健康检查": "留空则只探测站点是否可达。",
     "health_path": "",
-
     "_路径前缀": "接口统一带前缀时填（如 /api、/gateway）；接口直接在根下则置空。",
     "api_prefix": "/api",
     "extra_prefixes": []
   },
-
   "oob": {
     "_说明": "带外回调：注入唯一地址后，目标若真的发起请求会回连到本机，SSRF/盲 XXE 由此从“嫌疑”变“确认”。默认关闭。",
     "enabled": false,
@@ -58,7 +58,6 @@
     "wait": 3,
     "max_records": 500
   },
-
   "scan": {
     "max_workers": 2,
     "interval": 0.35,
@@ -70,8 +69,18 @@
     "api_list_file": "",
     "api_limit": 0,
     "js_dir": "",
-    "modules": ["web_basics", "auth", "api_discovery", "swagger_cases", "api_probe",
-                "method_auth", "param_fuzz", "session_security", "nuclei"],
+    "modules": [
+      "web_basics",
+      "auth",
+      "api_discovery",
+      "swagger_cases",
+      "api_probe",
+      "method_auth",
+      "bypass",
+      "param_fuzz",
+      "session_security",
+      "nuclei"
+    ],
     "_modules_说明": "idor 需要两个低权限账号，generic 模式默认不跑；storage 需要知道对象存储地址，配置 storage.minio_url 后再加回。",
     "bruteforce_count": 6,
     "sort_injection_sample": 20,
@@ -79,56 +88,87 @@
     "ssrf_paths": [],
     "ssrf_probe_url": "http://127.0.0.1:18080"
   },
-
   "discovery": {
     "enabled": true,
     "max_pages": 12,
     "js_dir": "",
     "_swagger_paths": "常见文档路径按目标实际情况取舍；命中一个即停止。",
-    "swagger_paths": ["/openapi.json", "/v3/api-docs", "/swagger.json", "/api-docs",
-                      "/api/openapi.json", "/swagger/v1/swagger.json"],
+    "swagger_paths": [
+      "/openapi.json",
+      "/v3/api-docs",
+      "/swagger.json",
+      "/api-docs",
+      "/api/openapi.json",
+      "/swagger/v1/swagger.json"
+    ],
     "_path_prefixes": "从 JS 里提取接口时认可的前缀；把目标实际前缀加进来（如 /gateway）。",
-    "path_prefixes": ["/api", "/v1", "/v2", "/rest"],
+    "path_prefixes": [
+      "/api",
+      "/v1",
+      "/v2",
+      "/rest"
+    ],
     "generic_regex": true,
     "extract_from_js": true,
     "write_merged": true,
     "merged_file": "data/api_discovered.json"
   },
-
   "swagger_cases": {
     "enabled": true,
-    "doc_paths": ["/openapi.json", "/v3/api-docs", "/swagger.json", "/api-docs",
-                  "/api/openapi.json", "/swagger/v1/swagger.json"],
+    "doc_paths": [
+      "/openapi.json",
+      "/v3/api-docs",
+      "/swagger.json",
+      "/api-docs",
+      "/api/openapi.json",
+      "/swagger/v1/swagger.json"
+    ],
     "_swagger_file": "文档已关闭时，导出 JSON 放本地并指向它。",
     "swagger_file": "",
     "case_file": "data/api_cases.json",
     "markdown_file": "data/review_api_cases.md",
     "max_cases": 0
   },
-
   "method_auth": {
     "enabled": true,
     "sample": 15,
-    "methods": ["GET", "POST", "PUT", "DELETE", "PATCH"],
+    "methods": [
+      "GET",
+      "POST",
+      "PUT",
+      "DELETE",
+      "PATCH"
+    ],
     "use_cases": true,
     "probe_paths": []
   },
-
   "idor": {
     "enabled": false,
     "_说明": "generic 模式没有通用注册接口，默认关闭；需要时手工提供两个低权限账号的 token 再自行扩展。"
   },
-
   "param_fuzz": {
     "enabled": true,
     "sample": 12,
-    "categories": ["sqli", "xss", "cmdi", "traversal", "ssti"],
-    "param_names": ["id", "name", "keyword", "title", "q", "search", "filter"],
+    "categories": [
+      "sqli",
+      "xss",
+      "cmdi",
+      "traversal",
+      "ssti"
+    ],
+    "param_names": [
+      "id",
+      "name",
+      "keyword",
+      "title",
+      "q",
+      "search",
+      "filter"
+    ],
     "use_cases": true,
     "case_param_limit": 15,
     "max_per_category": 4
   },
-
   "session": {
     "enabled": true,
     "_退出接口": "按目标填写；留空或 404 时自动跳过「登出后 token 失效」判定。",
@@ -139,7 +179,6 @@
     "_jwt_wordlist": "可选：HS256 弱密钥字典文件路径，每行一个密钥；内置 127 条常见弱密钥，命中时只报告字典序号，不回显密钥本体。",
     "jwt_wordlist": ""
   },
-
   "detectors": {
     "_说明": "离线响应检测器：复用已抓响应，零请求增量，不落原始正文；误报门控按 Content-Type 与状态码分级。",
     "enabled": true,
@@ -147,7 +186,6 @@
     "pii": true,
     "cookie": true
   },
-
   "storage": {
     "enabled": false,
     "_说明": "知道对象存储地址时再开启；否则会自动跳过。",
@@ -155,7 +193,6 @@
     "bucket": "",
     "presign_path": ""
   },
-
   "attack_path": {
     "enabled": false,
     "_说明": "generic 模式下路径穿越/RPC 暴露/短信轰炸/用户名枚举可用，弱口令会自动跳过。需要时改为 true 并在 scan.modules 加入 attack_path。",
@@ -165,7 +202,6 @@
     "check_sms_bomb": false,
     "check_user_enum": true
   },
-
   "nuclei": {
     "exe_path": "D:\\nuclei\\nuclei.exe",
     "templates_dir": "D:\\nuclei\\templates\\http\\cves,D:\\nuclei\\templates\\http\\exposures,D:\\nuclei\\templates\\http\\misconfiguration,D:\\nuclei\\templates\\http\\exposed-panels",
@@ -177,7 +213,6 @@
     "max_seconds": 1800,
     "output_dir": "reports/nuclei"
   },
-
   "output": {
     "dir": "reports",
     "result_file": "",

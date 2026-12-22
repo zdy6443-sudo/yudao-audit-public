@@ -88,6 +88,9 @@ class Client:
         # 离线响应检测器：与留证解耦，即使 evidence.enabled=false 也照常观察已抓响应。
         self.observations = None
         self.module_tag = ""     # 当前执行模块名，留证时打标，便于按模块归类复现
+        # 防守验证矩阵：只记攻击/探测类模块的请求结果（模块/方法/路径/状态/防守动作）。
+        self.defense_log = []
+        self._internal = 0       # >0 表示正在执行登录/健康检查等内部请求，不计入矩阵
 
     def attach_evidence(self, ev):
         self.evidence = ev
@@ -106,8 +109,23 @@ class Client:
         except Exception:
             return ""
 
-    def _capture(self, method, path, url, headers, data, r):
+    def _capture(self, method, path, url, headers, data, r, authed=None):
         """把一次真实请求交给离线检测器与留证器。任何异常都不能影响主流程。"""
+        # 防守验证矩阵：仅攻击/探测类模块、非内部请求，记录可观测的防守动作。
+        try:
+            from core.defense import DEFENSE_MODULES, outcome_of
+            if (self._internal == 0 and self.module_tag in DEFENSE_MODULES
+                    and len(self.defense_log) < 20000):
+                self.defense_log.append({
+                    "module": self.module_tag,
+                    "method": str(method or "GET").upper(),
+                    "path": str(path or "")[:300],
+                    "status": int(r.get("status") or 0),
+                    "outcome": outcome_of(r),
+                    "authed": bool(authed),
+                })
+        except Exception:
+            pass
         if self.observations is not None:
             try:
                 self.observations.observe(method, path, r.get("status"), headers, r)
@@ -257,7 +275,11 @@ class Client:
             print("    健康检查: 未配置 health_path，仅确认站点可达（%s）" % ("可达" if err else "不可达"),
                   flush=True)
             return err
-        r = self.req("GET", path, token=None, retry_auth=False)
+        self._internal += 1
+        try:
+            r = self.req("GET", path, token=None, retry_auth=False)
+        finally:
+            self._internal -= 1
         ok = r["status"] == 200
         detail = (r.get("err") or "").strip().replace("URLError: <urlopen error ", "").rstrip(">")
         print("    健康检查: HTTP %s %s%s"
@@ -272,7 +294,11 @@ class Client:
 
     def _reachable(self):
         """不依赖业务接口的连通性探测：根路径能返回任意 HTTP 状态即视为可达。"""
-        r = self.req("GET", "/", token=None, retry_auth=False)
+        self._internal += 1
+        try:
+            r = self.req("GET", "/", token=None, retry_auth=False)
+        finally:
+            self._internal -= 1
         return r["status"] not in (0,)
 
     # ---------- 登录 ----------
@@ -371,9 +397,15 @@ class Client:
                 raw = urllib.parse.urlencode(body)
                 extra = dict(extra or {})
                 extra["Content-Type"] = "application/x-www-form-urlencoded"
-                r = self.req(method, path, raw=raw, token=None, retry_auth=False, extra=extra)
-            else:
-                r = self.req(method, path, body=body, token=None, retry_auth=False, extra=extra)
+            # 登录是内部请求：不计入防守验证矩阵（模块首次请求触发的懒登录也一样）。
+            self._internal += 1
+            try:
+                if fmt == "form":
+                    r = self.req(method, path, raw=raw, token=None, retry_auth=False, extra=extra)
+                else:
+                    r = self.req(method, path, body=body, token=None, retry_auth=False, extra=extra)
+            finally:
+                self._internal -= 1
             j = r.get("json") or {}
             tok = self._extract_token(j)
             if tok:
@@ -468,6 +500,12 @@ class Client:
         # 显式指定（比如回放登出前的旧 Cookie），CookieJar 见到已有 Cookie 头就不再覆盖。
         if extra:
             h.update(extra)
+        # 是否携带了凭据（token / Cookie / 自定义鉴权头）：防守矩阵据此区分
+        # 「匿名攻击请求」与「登录态探测」，避免把正常登录态放行算成防守失效。
+        caller_authed = bool(use_token) or token == "auto" or any(
+            str(k).lower() in ("authorization", "cookie", "x-token", "x-auth-token",
+                               "proxy-authorization")
+            for k in (extra or {}))
         t0 = time.time()
         try:
             rq = urllib.request.Request(url, data=data, headers=h, method=method)
@@ -496,7 +534,7 @@ class Client:
         except Exception as e:
             self._note_fail()
             er = self._empty(type(e).__name__ + ": " + str(e)[:100], ms=int((time.time() - t0) * 1000))
-            self._capture(method, path, url, h, data, er)
+            self._capture(method, path, url, h, data, er, authed=caller_authed)
             return er
         self.requests_sent += 1
         if 500 <= st < 600:
@@ -517,7 +555,7 @@ class Client:
              "ms": int((time.time() - t0) * 1000), "headers": hd, "err": None,
              "url_final": final, "redirected": bool(final and final != url),
              "set_cookie": set_cookie}
-        self._capture(method, path, url, h, data, r)
+        self._capture(method, path, url, h, data, r, authed=caller_authed)
         if retry_auth and token == "auto" and self._need_relogin(r):
             self.login(force=True)
             return self.req(method, path, token="auto", body=body, raw=raw,

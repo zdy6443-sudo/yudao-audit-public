@@ -462,11 +462,13 @@ def collect_data(result, records, rounds=None, check_plan=None, resumed=False):
         "cmp_ok": sum(1 for r in cmp_rows if r["vclass"] == "ok"),
         "cmp_diff": sum(1 for r in cmp_rows if r["vclass"] == "warn"),
         "resumed": resumed,
+        "defense": result.get("defense_matrix") or {},
+        "bypass": result.get("bypass") or {},
     }
 
 
 def render(result, records=None, rounds=None, module_desc=None, cfg_summary=None,
-           version="2.3", report_path="", check_plan=None, resumed=False):
+           version="2.5", report_path="", check_plan=None, resumed=False):
     """生成完整单文件 HTML 报告。"""
     d = collect_data(result, records, rounds, check_plan=check_plan, resumed=resumed)
     meta = d["meta"]
@@ -772,6 +774,81 @@ def render(result, records=None, rounds=None, module_desc=None, cfg_summary=None
     a('</div>')
 
     # ── 已验证安全项 + 未覆盖能力 ──
+    # ── 防守验证矩阵（以攻代防）──
+    df = d.get("defense") or {}
+    dt = df.get("totals") or {}
+    if df and dt.get("attempts"):
+        a('<div class="card" style="margin-bottom:18px"><h2>防守验证矩阵 '
+          '<span class="tag">DEFENSE</span></h2>'
+          '<div class="hint">把攻击/探测类模块发出的请求按目标返回的「防守动作」归类：'
+          '回答防线对攻击有没有反应、反应得对不对。与漏洞列表互补，仅基于状态码与响应形态判定。</div>')
+        a('<div class="stat-strip">'
+          '<span class="stat-chip">攻击/探测请求<b>%d</b></span>'
+          '<span class="stat-chip">匿名 / 登录态<b>%d / %d</b></span>'
+          '<span class="stat-chip">匿名拦截率<b>%.1f%%</b></span>'
+          '<span class="stat-chip">匿名放行 2xx<b>%d</b></span>'
+          '<span class="stat-chip">5xx 异常<b>%d</b></span>'
+          '<span class="stat-chip">未送达<b>%d</b></span></div>'
+          % (dt.get("attempts", 0), dt.get("anon_attempts", 0), dt.get("authed_attempts", 0),
+             dt.get("anon_blocked_rate", 0.0), dt.get("anon_passed", 0),
+             dt.get("server_error", 0), dt.get("no_response", 0)))
+        a('<div class="tblwrap"><table><thead><tr><th>模块</th><th>探测次数</th>'
+          '<th>匿名 / 登录态</th><th>明确拦截</th><th>匿名拦截明细</th><th>匿名拦截率</th>'
+          '<th>匿名放行 2xx</th><th>5xx</th><th>未送达</th></tr></thead><tbody>')
+        for row in df.get("modules") or []:
+            ac = row.get("anon_counts") or {}
+            rc = row.get("counts") or {}
+            rate = row.get("anon_blocked_rate", 0.0)
+            rcol = "#16a34a" if rate >= 60 else ("#d97706" if rate >= 20 else "#dc2626")
+            a('<tr><td class="mono">%s</td><td class="cnt">%d</td><td class="cnt">%d / %d</td>'
+              '<td class="cnt">%d</td><td class="cnt">401×%d · 403×%d · 429×%d · 跳转×%d</td>'
+              '<td class="cnt" style="color:%s;font-weight:700">%.1f%%</td>'
+              '<td class="cnt">%d</td><td class="cnt">%d</td><td class="cnt">%d</td></tr>'
+              % (esc(row.get("module", "")), row.get("attempts", 0),
+                 row.get("anon_attempts", 0), row.get("authed_attempts", 0),
+                 row.get("blocked", 0), ac.get("unauth", 0), ac.get("forbidden", 0),
+                 ac.get("rate", 0), ac.get("login_redirect", 0), rcol, rate,
+                 row.get("anon_passed", 0), rc.get("server_error", 0), rc.get("no_response", 0)))
+        a('</tbody></table></div>')
+        err_samples = ["%s → %s" % (r.get("module", ""), p)
+                       for r in (df.get("modules") or []) for p in (r.get("server_error_paths") or [])]
+        if err_samples:
+            a('<div class="note"><b>5xx 样本（需人工复核）：</b>%s</div>'
+              % esc("；".join(err_samples[:8])))
+        a('<div class="note"><b>口径：</b>%s</div>' % esc(df.get("note", "")))
+        a('</div>')
+
+    # ── 绕过对抗矩阵（解析差异）──
+    bp = d.get("bypass") or {}
+    if bp and (bp.get("protected_paths") is not None):
+        a('<div class="card" style="margin-bottom:18px"><h2>绕过对抗矩阵（解析差异） '
+          '<span class="tag">BYPASS</span></h2>'
+          '<div class="hint">对匿名被拒（401/403 或业务码拒绝）的受保护接口，使用只读 GET 路径变体'
+          '探测鉴权与路由解析不一致；只发 GET、不带 body 与 Cookie。</div>')
+        n_hit = len(bp.get("bypasses") or [])
+        a('<div class="stat-strip">'
+          '<span class="stat-chip">受保护接口<b>%d</b></span>'
+          '<span class="stat-chip">变体探测<b>%d</b></span>'
+          '<span class="stat-chip" style="border-color:%s">命中绕过<b style="color:%s">%d</b></span>'
+          '</div>' % (bp.get("protected_paths", 0), bp.get("variants_tested", 0),
+                      "#fca5a5" if n_hit else "var(--line)",
+                      "#dc2626" if n_hit else "var(--ink)", n_hit))
+        stats = bp.get("variant_stats") or {}
+        if stats:
+            a('<div class="tblwrap"><table><thead><tr><th>路径变体</th><th>说明</th>'
+              '<th>测试次数</th><th>被拒/无效</th><th>命中绕过</th></tr></thead><tbody>')
+            for vname, st in stats.items():
+                hit = int(st.get("hit") or 0)
+                a('<tr><td class="mono">%s</td><td class="cnt">%s</td><td class="cnt">%d</td>'
+                  '<td class="cnt">%d</td><td class="cnt"%s>%d</td></tr>'
+                  % (esc(st.get("label", vname)), esc(st.get("desc", vname)),
+                     st.get("tested", 0), st.get("rejected", 0),
+                     (' style="color:#dc2626;font-weight:700"' if hit else ""), hit))
+            a('</tbody></table></div>')
+        if bp.get("note"):
+            a('<div class="note"><b>口径：</b>%s</div>' % esc(bp["note"]))
+        a('</div>')
+
     a('<div class="grid g2">')
     safe, seen = [], set()
     for it in (result.get("safe_items") or []):

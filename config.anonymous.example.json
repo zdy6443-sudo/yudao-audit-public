@@ -2,7 +2,6 @@
   "_说明": "只有 IP 端口、没有账号密码时的匿名黑盒测试模板。复制为 config.json，改 target.base_url 即可。用法见 README 第 1.2 节。",
   "_定位": "模拟真实外部攻击者视角：能查弱口令、RPC 匿名暴露、路径穿越、短信轰炸、用户名枚举、配置基线、nuclei 未授权面；查不了越权/注入/会话等需要登录态的项。",
   "_安全": "write_mode 保持 false；短信与弱口令爆破默认关闭，避免未授权的真实副作用。确认是授权测试环境后再按需开启。",
-
   "target": {
     "profile": "yudao",
     "base_url": "http://your-domain.example.com:8080",
@@ -13,7 +12,6 @@
     "tenant_header": "tenant-id",
     "api_prefix": "/admin-api"
   },
-
   "scan": {
     "_并发": "单线程 + 0.6s 间隔，对目标友好。",
     "max_workers": 1,
@@ -28,32 +26,43 @@
     "api_list_file": "data/api_paths.default.json",
     "api_limit": 0,
     "_模块": "只保留匿名态能真正产出结果的模块；IDOR/param_fuzz/session_security 需要登录态，故不列入。",
-    "modules": ["web_basics", "api_discovery", "swagger_cases", "api_probe",
-                "method_auth", "storage", "nuclei", "attack_path"]
+    "modules": [
+      "web_basics",
+      "api_discovery",
+      "swagger_cases",
+      "api_probe",
+      "method_auth",
+      "bypass",
+      "storage",
+      "nuclei",
+      "attack_path"
+    ]
   },
-
   "discovery": {
     "enabled": true,
     "timeout": 12,
     "max_pages": 6,
-    "swagger_paths": ["/v3/api-docs", "/v2/api-docs", "/doc.html"]
+    "swagger_paths": [
+      "/v3/api-docs",
+      "/v2/api-docs",
+      "/doc.html"
+    ]
   },
-
   "swagger_cases": {
     "enabled": true,
-    "doc_paths": ["/v3/api-docs", "/v2/api-docs"],
+    "doc_paths": [
+      "/v3/api-docs",
+      "/v2/api-docs"
+    ],
     "timeout": 12
   },
-
   "method_auth": {
     "enabled": true,
     "sample": 12
   },
-
   "storage": {
     "enabled": true
   },
-
   "detectors": {
     "_说明": "离线响应检测器：复用已抓响应，零请求增量；匿名态下对错误泄露与敏感字段回显尤其有效，不落原始正文。",
     "enabled": true,
@@ -61,7 +70,6 @@
     "pii": true,
     "cookie": true
   },
-
   "attack_path": {
     "enabled": true,
     "check_traversal": true,
@@ -70,7 +78,6 @@
     "check_sms_bomb": false,
     "check_user_enum": false
   },
-
   "nuclei": {
     "exe_path": "D:\\nuclei\\nuclei.exe",
     "templates_dir": "D:\\nuclei\\templates\\http\\exposures,D:\\nuclei\\templates\\http\\exposed-panels,D:\\nuclei\\templates\\http\\misconfiguration",
@@ -81,7 +88,6 @@
     "timeout": 5,
     "max_seconds": 600
   },
-
   "output": {
     "dir": "reports"
   }

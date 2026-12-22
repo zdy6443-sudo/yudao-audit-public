@@ -28,8 +28,17 @@
     "batch_pause": 0.2,
     "api_list_file": "",
     "api_limit": 0,
-    "modules": ["web_basics", "auth", "api_discovery", "swagger_cases", "api_probe",
-                "method_auth", "param_fuzz", "session_security"],
+    "modules": [
+      "web_basics",
+      "auth",
+      "api_discovery",
+      "swagger_cases",
+      "api_probe",
+      "method_auth",
+      "bypass",
+      "param_fuzz",
+      "session_security"
+    ],
     "bruteforce_count": 3,
     "sort_injection_sample": 20,
     "ssrf_paths": []
@@ -37,15 +46,24 @@
   "discovery": {
     "enabled": true,
     "max_pages": 5,
-    "swagger_paths": ["/openapi.json", "/v3/api-docs", "/swagger.json"],
-    "path_prefixes": ["/api"],
+    "swagger_paths": [
+      "/openapi.json",
+      "/v3/api-docs",
+      "/swagger.json"
+    ],
+    "path_prefixes": [
+      "/api"
+    ],
     "generic_regex": true,
     "write_merged": true,
     "merged_file": "tests/out_generic_golden/api_discovered_generic.json"
   },
   "swagger_cases": {
     "enabled": true,
-    "doc_paths": ["/openapi.json", "/v3/api-docs"],
+    "doc_paths": [
+      "/openapi.json",
+      "/v3/api-docs"
+    ],
     "swagger_file": "",
     "case_file": "tests/out_generic_golden/api_cases_generic.json",
     "markdown_file": "tests/out_generic_golden/review_api_cases_generic.md",
@@ -54,15 +72,26 @@
   "method_auth": {
     "enabled": true,
     "sample": 6,
-    "methods": ["GET", "POST", "PUT", "DELETE"],
+    "methods": [
+      "GET",
+      "POST",
+      "PUT",
+      "DELETE"
+    ],
     "use_cases": true,
     "probe_paths": []
   },
-  "idor": {"enabled": false},
+  "idor": {
+    "enabled": false
+  },
   "param_fuzz": {
     "enabled": true,
     "sample": 4,
-    "categories": ["sqli", "xss", "traversal"],
+    "categories": [
+      "sqli",
+      "xss",
+      "traversal"
+    ],
     "use_cases": true,
     "case_param_limit": 6,
     "max_per_category": 1
@@ -74,7 +103,9 @@
     "check_concurrent": true,
     "check_csrf": true
   },
-  "storage": {"enabled": false},
+  "storage": {
+    "enabled": false
+  },
   "output": {
     "dir": "tests/out_generic_golden",
     "result_file": "tests/out_generic_golden/result.json",

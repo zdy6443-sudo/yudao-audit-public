@@ -150,6 +150,10 @@ class H(BaseHTTPRequestHandler):
                                                    "list": ([{"id": i, "username": n} for i, n in USERS.items()]
                                                             if not uname else
                                                             [{"id": 900, "username": uname}])}})
+        if p.endswith("/user/get.json"):
+            # 鉴权绕过场景：.json 后缀命中旧版后缀匹配，绕过 /user/get 的登录校验
+            return self._json({"code": 0, "data": {"id": 1, "username": "admin",
+                                                   "mobile": "138****0000"}})
         if p.endswith("/user/get") or p.endswith("/role/get") or p.endswith("/dept/get") or p.endswith("/notice/get"):
             uid = int((q.get("id") or ["0"])[0])
             # IDOR：任何登录态都能读他人信息

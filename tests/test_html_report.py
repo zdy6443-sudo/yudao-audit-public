@@ -77,6 +77,36 @@ def main():
     ext = re.findall(r'<(?:script|link)[^>]+(?:src|href)=["\']https?://[^"\']+', h, re.I)
     case("HTML 完全离线（无外链 CDN）", not ext)
 
+    # 防守验证矩阵与绕过对抗矩阵
+    result2 = dict(result)
+    result2["defense_matrix"] = {
+        "totals": {"attempts": 10, "anon_attempts": 6, "authed_attempts": 4,
+                   "blocked": 4, "anon_blocked": 4, "anon_blocked_rate": 66.7,
+                   "passed": 6, "anon_passed": 2, "not_found": 0, "rejected": 0,
+                   "server_error": 0, "no_response": 0, "counts": {}, "anon_counts": {}},
+        "modules": [{"module": "param_fuzz", "attempts": 10, "anon_attempts": 6,
+                     "authed_attempts": 4, "blocked": 4, "anon_blocked": 4,
+                     "anon_blocked_rate": 66.7, "anon_passed": 2,
+                     "counts": {"server_error": 0, "no_response": 0},
+                     "anon_counts": {"unauth": 3, "forbidden": 1, "rate": 0,
+                                     "login_redirect": 0},
+                     "server_error_paths": []}],
+        "note": "口径说明"}
+    result2["bypass"] = {
+        "protected_paths": 2, "variants_tested": 6,
+        "bypasses": [{"path": "/x", "variant": "dot_json"}],
+        "variant_stats": {"dot_json": {"label": "追加 .json 后缀", "desc": "后缀匹配",
+                                       "tested": 2, "rejected": 1, "hit": 1}},
+        "note": "口径"}
+    d2 = html_report.collect_data(result2, records, [], check_plan=plan)
+    case("collect_data 透传防守矩阵与绕过矩阵",
+         d2["defense"].get("totals", {}).get("attempts") == 10
+         and d2["bypass"].get("variants_tested") == 6)
+    h2 = html_report.render(result2, records, [], check_plan=plan)
+    for kw in ("防守验证矩阵", "匿名拦截率", "66.7%", "绕过对抗矩阵", "追加 .json 后缀",
+               "命中绕过"):
+        case("HTML 含「%s」" % kw, kw in h2)
+
     # 与 --check 共用 build_check_plan
     import audit
     cfg = Config("config.minimal.json")

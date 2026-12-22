@@ -22,6 +22,7 @@
       "swagger_cases",
       "api_probe",
       "method_auth",
+      "bypass",
       "idor",
       "param_fuzz",
       "session_security",
@@ -34,21 +35,30 @@
   "discovery": {
     "enabled": true,
     "max_pages": 3,
-    "swagger_paths": ["/v3/api-docs"],
+    "swagger_paths": [
+      "/v3/api-docs"
+    ],
     "js_dir": "",
     "write_merged": true,
     "merged_file": "tests/out_mock_golden/api_discovered.mock.json"
   },
   "swagger_cases": {
     "enabled": true,
-    "doc_paths": ["/v3/api-docs"],
+    "doc_paths": [
+      "/v3/api-docs"
+    ],
     "case_file": "tests/out_mock_golden/api_cases.json",
     "markdown_file": "tests/out_mock_golden/review_api_cases.md"
   },
   "method_auth": {
     "enabled": true,
     "sample": 3,
-    "methods": ["GET", "POST", "PUT", "DELETE"],
+    "methods": [
+      "GET",
+      "POST",
+      "PUT",
+      "DELETE"
+    ],
     "probe_paths": [
       "/admin-api/system/user/page",
       "/admin-api/system/role/page"
@@ -56,15 +66,26 @@
   },
   "idor": {
     "enabled": true,
-    "resource_paths": ["/admin-api/system/user/get"],
+    "resource_paths": [
+      "/admin-api/system/user/get"
+    ],
     "cross_tenant": false,
-    "sample_ids": [1, 2]
+    "sample_ids": [
+      1,
+      2
+    ]
   },
   "param_fuzz": {
     "enabled": true,
     "sample": 2,
-    "categories": ["sqli", "xss"],
-    "param_names": ["id", "keyword"],
+    "categories": [
+      "sqli",
+      "xss"
+    ],
+    "param_names": [
+      "id",
+      "keyword"
+    ],
     "max_per_category": 2
   },
   "session": {
@@ -78,7 +99,10 @@
     "enabled": true,
     "minio_url": "http://127.0.0.1:18099",
     "bucket": "demo-bucket",
-    "presign_names": ["a.svg", "a.html"]
+    "presign_names": [
+      "a.svg",
+      "a.html"
+    ]
   },
   "output": {
     "dir": "tests/out_mock_golden",

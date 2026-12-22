@@ -155,7 +155,7 @@ class FindingStore:
 
     def render(self, meta, safe_items=None, dev_notes=None, cleanup=None, baseline=None,
                write_changes=None, skipped=None, evidence=None, oob=None,
-               uncovered_modules=None):
+               uncovered_modules=None, defense=None, bypass=None):
         """生成完整 Markdown 报告。baseline 为上次报告的 findings 列表（可选）。"""
         L = []
         add = L.append
@@ -280,6 +280,83 @@ class FindingStore:
             for sid, title, concl in uniq_safe:
                 add("| %s | %s | %s |" % (sid, title, concl))
             add("")
+            add("---")
+            add("")
+
+        if defense is not None:
+            add(sec("防守验证矩阵（以攻代防）"))
+            add("")
+            add("本节把攻击/探测类模块发出的每次请求，按目标返回的**防守动作**归类，"
+                "回答一个与漏洞列表互补的问题：防线对攻击请求有没有反应、反应得对不对。")
+            add("")
+            tt = defense.get("totals") or {}
+            cc = tt.get("counts") or {}
+            if tt.get("attempts"):
+                add("- 本轮攻击/探测请求 **%d** 次（匿名 **%d** / 登录态 **%d**）：明确拦截 **%d** 次"
+                    "（整体拦截率 %.1f%%；其中匿名请求被拦截 %d 次，匿名拦截率 **%.1f%%**）；"
+                    "放行 2xx %d 次（其中匿名放行 %d 次）；404 未暴露 %d 次；参数/方法被拒 %d 次；"
+                    "服务端异常 5xx **%d** 次；未送达 **%d** 次。"
+                    % (tt.get("attempts", 0), tt.get("anon_attempts", 0),
+                       tt.get("authed_attempts", 0), tt.get("blocked", 0),
+                       tt.get("blocked_rate", 0.0), tt.get("anon_blocked", 0),
+                       tt.get("anon_blocked_rate", 0.0),
+                       tt.get("passed", 0), tt.get("anon_passed", 0),
+                       tt.get("not_found", 0), tt.get("rejected", 0),
+                       tt.get("server_error", 0), tt.get("no_response", 0)))
+                add("")
+                add("| 模块 | 探测次数 | 匿名 / 登录态 | 明确拦截 | 匿名拦截 | 匿名拦截率 | 匿名放行 2xx | 5xx | 未送达 |")
+                add("|---|---|---|---|---|---|---|---|---|")
+                for row in defense.get("modules") or []:
+                    ac = row.get("anon_counts") or {}
+                    add("| %s | %d | %d / %d | %d | %d（401×%d 403×%d 429×%d 登录跳转×%d） | %.1f%% | %d | %d | %d |" % (
+                        row.get("module", ""), row.get("attempts", 0),
+                        row.get("anon_attempts", 0), row.get("authed_attempts", 0),
+                        row.get("blocked", 0), row.get("anon_blocked", 0),
+                        ac.get("unauth", 0), ac.get("forbidden", 0),
+                        ac.get("rate", 0), ac.get("login_redirect", 0),
+                        row.get("anon_blocked_rate", 0.0),
+                        row.get("anon_passed", 0),
+                        (row.get("counts") or {}).get("server_error", 0),
+                        (row.get("counts") or {}).get("no_response", 0)))
+                add("")
+                err_samples = []
+                for row in defense.get("modules") or []:
+                    for p in (row.get("server_error_paths") or []):
+                        err_samples.append("%s → `%s`" % (row.get("module", ""), p))
+                if err_samples:
+                    add("**5xx 样本（需人工复核防守侧是否异常）**：%s" % "；".join(err_samples[:8]))
+                    add("")
+                add("> 口径：%s" % defense.get("note", ""))
+            else:
+                add("本轮没有攻击/探测类请求进入统计（相关模块可能全部被跳过或被拦截在预检阶段），"
+                    "本节无法给出防守验证结论；请先看「本轮未覆盖的能力」。")
+            add("")
+            add("---")
+            add("")
+
+        if bypass is not None:
+            add(sec("绕过对抗矩阵（解析差异）"))
+            add("")
+            add("对匿名访问被拒绝（401/403 或业务码拒绝）的受保护接口，使用只读 GET 路径变体，"
+                "探测「鉴权/网关按规范路径判定、后端路由按变体路径处理」这类解析不一致。"
+                "只发 GET、不带请求体与 Cookie，不跟随跨域重定向。")
+            add("")
+            add("- 受保护接口 **%d** 个，变体探测 **%d** 次，命中绕过 **%d** 处。"
+                % (bypass.get("protected_paths", 0), bypass.get("variants_tested", 0),
+                   len(bypass.get("bypasses") or [])))
+            add("")
+            stats = bypass.get("variant_stats") or {}
+            if stats:
+                add("| 变体 | 说明 | 测试次数 | 被拒/无效 | 命中绕过 |")
+                add("|---|---|---|---|---|")
+                for vname, st in stats.items():
+                    add("| %s | %s | %d | %d | %d |" % (
+                        st.get("label", vname), st.get("desc", vname),
+                        st.get("tested", 0), st.get("rejected", 0), st.get("hit", 0)))
+                add("")
+            if bypass.get("note"):
+                add("> 口径：%s" % bypass["note"])
+                add("")
             add("---")
             add("")
 

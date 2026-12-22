@@ -4,7 +4,7 @@
 
 Turn ad-hoc, single-target Python scripts into a **config-driven, reusable** security testing framework. It works both with management platforms built on yudao / ruoyi-vue-pro (`profile=yudao`) and with **any system that exposes Swagger/OpenAPI** (`profile=generic`: in-house Spring, FastAPI, NestJS, Django, etc.).
 
-**Zero third-party dependencies**: Python standard library only, no `pip install` required. Python 3.8+ is enough.
+**Zero third-party dependencies in the core**: built-in modules run on the Python standard library only, no `pip install` required, Python 3.8+. Optional external engines (`schemathesis` / `Wapiti` / `nuclei`) are opt-in; when missing they are skipped and recorded under uncovered capabilities. Current version **v2.5**.
 
 > **Legal use**: Use this tool **only on systems you own or have explicit written authorization to test**. Unauthorized scanning may violate applicable laws (e.g. PRC Cybersecurity Law, Criminal Law art. 285/286). The tool is read-only by default (`write_mode=false`) and ships with no built-in targets. Users are solely responsible for ensuring their tests are authorized; authors and contributors accept no liability for misuse.
 
@@ -26,7 +26,7 @@ Turn ad-hoc, single-target Python scripts into a **config-driven, reusable** sec
 
 | Perspective | Input | Coverage | Use case |
 |---|---|---|---|
-| **Authenticated gray-box** | Admin credentials or token | 12 default modules, plus optional `cross_account` and `schema_fuzz` (14 total) | Pre-release audits, regression between versions |
+| **Authenticated gray-box** | Admin credentials or token | 13 default modules, plus optional `cross_account`, `schema_fuzz`, `ext_wapiti` (16 total) | Pre-release audits, regression between versions |
 | **Anonymous black-box** | Just an IP and port | Weak passwords, anonymous RPC exposure, path traversal, SMS flooding, user enumeration, config baseline, unauthenticated nuclei surface | Simulate an external attacker; no credentials at hand |
 | **Write verification** | Credentials + pre-test baseline snapshot | Real upload/write on top of gray-box, turning "suspected" into "confirmed" | Closed-loop evidence, with a team able to rebuild the environment |
 
@@ -57,9 +57,9 @@ Prefer being prompted? Run `python audit.py init` — the wizard asks for target
 
 ---
 
-## Modules (14 total)
+## Modules (16 total)
 
-12 are enabled by default; `cross_account` (needs two enterprise accounts) and `schema_fuzz` (optional dependency, needs schemathesis) are opt-in.
+13 are enabled by default; `cross_account` (needs two enterprise accounts), `schema_fuzz` (needs schemathesis) and `ext_wapiti` (needs wapiti3, must be explicitly added to `scan.modules`) are opt-in.
 
 | Module | What it tests | Findings |
 |---|---|---|
@@ -69,6 +69,7 @@ Prefer being prompted? Run `python audit.py init` — the wizard asks for target
 | `swagger_cases` | Generate structured cases from Swagger/OpenAPI: methods, paths, params, bodies | SWG-01 |
 | `api_probe` | admin/anonymous tri-state probing, anonymous evidence, sort-field SQLi, SSRF | API-01–04 |
 | `method_auth` | GET/POST/PUT/DELETE/PATCH on the same path; find "GET blocked but write allowed" | AUTH-03 |
+| `bypass` | **Bypass matrix**: read-only GET path variants (`/`, `.json`, `;.json`, `//`, `/./`, case) against anonymous-rejected endpoints; detects auth/router parsing mismatches | BYP-01 |
 | `idor` | Two low-privilege accounts cross-read others' data + tenant-id switching, auto cleanup | IDOR-01/02 |
 | `cross_account` | Two accounts from different enterprises cross-access, verify cross-org IDOR | IDOR-01 |
 | `param_fuzz` | SQLi / XSS / command injection / traversal / SSTI, with baseline false-positive suppression | FUZZ-01+ |
@@ -77,6 +78,9 @@ Prefer being prompted? Run `python audit.py init` — the wizard asks for target
 | `nuclei` | Known CVEs, exposed panels, tech fingerprints, misconfigurations (community templates) | NUC-01+ |
 | `attack_path` | Real attack paths: file-endpoint traversal, same-family weak passwords, anonymous RPC, SMS flooding, user enumeration | AP-01–05 |
 | `schema_fuzz` | **Optional**: schemathesis generates valid/invalid values from the OpenAPI schema to detect contract violations | SF-01+ |
+| `ext_wapiti` | **Optional external engine**: invokes Wapiti3 for page/form-level SQLi / XSS / SSRF / XXE / redirect / CRLF coverage; opt-in and skipped when not installed | WAP-SQL / WAP-XSS etc. |
+
+Additionally, a **defense validation matrix** (`core/defense.py`, no extra requests) classifies every attack/probe request by the defense action it triggered (401/403/429/login redirect, allowed 2xx, 5xx, not delivered), split by anonymous vs authenticated probes, and is rendered in both Markdown and HTML reports.
 
 `swagger_cases` (reading OpenAPI docs and generating cases) is **not** an optional dependency — it is pure standard library and works out of the box. Do not confuse it with `schema_fuzz`.
 
@@ -126,7 +130,7 @@ Key `scan` fields:
 | `break_after` | Consecutive failures/5xx before circuit cooling (does not stop the round) | `5` |
 | `continue_without_login` | Continue after login failure (**required for anonymous mode**) | `false` |
 | `write_mode` | `false` = auto-cleanable probes only; `true` = real writes, logged in the report | `false` |
-| `modules` | Modules to run (14 available) | 12 default |
+| `modules` | Modules to run (16 available) | 13 default |
 | `api_limit` | Limit probed endpoints; `0` = all | `0` |
 
 Every module section has an `enabled` switch. **`attack_path` has side effects** — `check_sms_bomb` really sends SMS, and `check_weak_password` / `check_user_enum` need interaction or can trigger rate limits. Disable them for anonymous testing (the minimal template already does).

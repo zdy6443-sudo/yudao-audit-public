@@ -83,8 +83,8 @@ DEFAULTS = {
         "probe_prefix": "yaprobe",
         "probe_mobile_prefix": "139",
         "modules": ["web_basics", "auth", "api_discovery", "swagger_cases", "api_probe",
-                    "method_auth", "idor", "param_fuzz", "session_security", "storage", "nuclei",
-                    "attack_path"],
+                    "method_auth", "bypass", "idor", "param_fuzz", "session_security", "storage",
+                    "nuclei", "attack_path"],
         "bruteforce_count": 6,
         "sort_injection_sample": 30,
         "ssrf_paths": [],
@@ -144,6 +144,15 @@ DEFAULTS = {
         "use_cases": True,
         "probe_paths": ["/admin-api/system/user/page", "/admin-api/system/role/page",
                         "/admin-api/system/menu/list", "/admin-api/system/dept/list"],
+    },
+    # 鉴权绕过对抗矩阵：只读 GET 路径变体（末尾 /、.json、;.json、//、/./、大小写）。
+    # 仅对匿名态被拒（401/403 或业务码拒绝）的受保护接口做差分，命中才报 BYP-01。
+    "bypass": {
+        "enabled": True,
+        "paths": [],             # 留空则取 method_auth.probe_paths + idor.resource_paths + 已发现接口
+        "sample": 6,             # 最多取几条候选路径做变体测试
+        "variants": ["trailing_slash", "dot_json", "semicolon", "double_slash",
+                     "dot_segment", "case"],
     },
     "idor": {
         "enabled": True,
@@ -255,6 +264,22 @@ DEFAULTS = {
         # schemathesis 会真实写入，共享或接近生产的环境必须保持 false。
         "allow_write_methods": False,
         "report_dir": "",             # 留空写到 output.dir/schemathesis/
+    },
+    # 外接引擎 Wapiti（可选外部工具，默认不启用）：
+    # 在 scan.modules 里显式加入 "ext_wapiti" 才会执行；未安装则登记未覆盖能力并跳过。
+    # 补齐页面/表单参数级的 SQLi/XSS/SSRF/XXE/重定向/CRLF 攻击面，与内置 API 模块互补。
+    "ext_wapiti": {
+        "enabled": True,
+        "exe_path": "",               # 留空从 PATH 找 wapiti / wapiti.exe
+        "scope": "folder",            # folder：只扫目标同目录范围
+        "level": 1,                   # 1 保守（只发低风险 payload）；2 更激进
+        "modules": "sql,xss,ssrf,xxe,redirect,crlf",   # 逗号分隔，可加 blindsql/exec/file 等
+        "request_timeout": 0,         # 0 表示跟随 scan.timeout
+        "max_scan_time": 120,         # 扫描时长上限（秒）
+        "max_attack_time": 15,        # 单个攻击模块时长上限（秒）
+        "timeout": 0,                 # 进程硬超时（秒）；0 表示 max_scan_time + 30
+        "use_auth": True,             # 带上当前登录态（Authorization 头或 Cookie）扫描
+        "extra_args": [],             # 透传给 wapiti 的额外参数
     },
     "evidence": {
         # 原始请求/响应留证：报告里的 evidence 是"描述"，这里是"原始报文"。
@@ -375,8 +400,9 @@ class Config:
             errs.append("scan.write_mode 必须是 true 或 false")
         mods = self.get("scan.modules") or []
         known = ("web_basics", "auth", "api_probe", "api_discovery", "swagger_cases",
-                 "method_auth", "idor", "cross_account", "param_fuzz", "session_security",
-                 "storage", "nuclei", "attack_path", "schema_fuzz")
+                 "method_auth", "bypass", "idor", "cross_account", "param_fuzz",
+                 "session_security", "storage", "nuclei", "attack_path", "schema_fuzz",
+                 "ext_wapiti")
         unknown = [m for m in mods if m not in known]
         if unknown:
             errs.append("未知模块: " + ", ".join(unknown))

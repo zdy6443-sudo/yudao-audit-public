@@ -1,16 +1,37 @@
 {
-  "_说明": "generic profile golden 基线：防止非芋道分支（/openapi.json、无 code 字段、/api 前缀）退化。v2.4 新增离线错误泄露 ERR-01 与 Cookie 属性 SESS-05。",
+  "_说明": "generic profile golden 基线：防止非芋道分支（/openapi.json、无 code 字段、/api 前缀）退化。v2.4 新增离线错误泄露 ERR-01 与 Cookie 属性 SESS-05；v2.5 加入 bypass 模块（受保护接口变体探测，SPA 回退 HTML 不误报，期望发现集不变）。",
   "name": "mock_generic (generic profile)",
   "config": "tests/config.generic_golden.json",
   "mock_server": "tests/mock_generic_server.py",
   "port": 18081,
   "expected_ids": [
-    "API-01", "API-02", "API-03", "AUTH-02", "DISC-01", "ERR-01",
-    "SEC-01", "SEC-03", "SESS-03", "SESS-05", "SWG-01"
+    "API-01",
+    "API-02",
+    "API-03",
+    "AUTH-02",
+    "DISC-01",
+    "ERR-01",
+    "SEC-01",
+    "SEC-03",
+    "SESS-03",
+    "SESS-05",
+    "SWG-01"
   ],
-  "expected_levels": {"严重": 0, "高危": 4, "中危": 2, "低危": 3, "信息级": 2},
-  "requests_range": [150, 195],
-  "evidence_paths_range": [75, 100],
+  "expected_levels": {
+    "严重": 0,
+    "高危": 4,
+    "中危": 2,
+    "低危": 3,
+    "信息级": 2
+  },
+  "requests_range": [
+    175,
+    220
+  ],
+  "evidence_paths_range": [
+    96,
+    122
+  ],
   "min_affected_total": 3,
   "require_confidence": true,
   "max_module_errors": 0
