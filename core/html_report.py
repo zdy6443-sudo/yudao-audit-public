@@ -11,6 +11,8 @@
   rounds       历史轮次摘要列表（按时间升序，含当前轮）
   module_desc  {模块名: 能力描述}
   cfg_summary  配置摘要 dict
+  check_plan   audit.build_check_plan(cfg) 的静态预检结果（与 --check 同源）
+  resumed      是否断点续跑（续跑时已完成的模块不重复发包，不计为偏差）
 
 输出：完整 HTML 字符串（CSS/JS/SVG 全内联，断网双击即可打开）。
 """
@@ -42,6 +44,8 @@ METHOD_COLOR = {
     "GET": "#2563eb", "POST": "#7c3aed", "PUT": "#d97706",
     "DELETE": "#dc2626", "PATCH": "#0891b2", "OPTIONS": "#64748b", "HEAD": "#94a3b8",
 }
+_PST_CLASS = {"执行": "pst-run", "部分执行": "pst-part",
+              "空跑": "pst-idle", "跳过": "pst-skip"}
 
 CSS = """
 :root{
@@ -153,6 +157,14 @@ details[open] summary:before{transform:rotate(90deg)}
 .kv .row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
 .kv .row span{color:var(--sub)}
 .kv .row b{color:var(--ink);font-weight:650;text-align:right;word-break:break-all}
+.pst{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap}
+.pst-run{background:#dcfce7;color:#15803d}
+.pst-part{background:#dbeafe;color:#1d4ed8}
+.pst-idle{background:#fef3c7;color:#b45309}
+.pst-skip{background:#f1f5f9;color:#64748b}
+.cmp-ok{color:#15803d;font-weight:700}
+.cmp-warn{color:#b45309;font-weight:700}
+.cmp-mute{color:#64748b;font-weight:650}
 .note{background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;
   border-radius:10px;padding:13px 16px;font-size:12.5px;color:#78350f;margin-top:12px}
 .note b{color:#92400e}
@@ -329,7 +341,43 @@ def _trend_svg(rounds):
     return "".join(out)
 
 
-def collect_data(result, records, rounds=None):
+def _build_check_compare(check_plan, result, mod_req, mod_ms, resumed=False):
+    """把启动前静态预检与本轮真实留证逐模块对照。"""
+    if not check_plan:
+        return []
+    errors = result.get("module_errors") or {}
+    rows = []
+    for row in check_plan.get("modules") or []:
+        m = row["module"]
+        pred = row["status"]
+        n = mod_req.get(m, 0)
+        ms = sum(mod_ms.get(m) or []) / 1000.0
+        err = errors.get(m)
+        if err:
+            verdict, vclass, note = "模块异常", "warn", "运行时异常：%s" % str(err)[:120]
+        elif pred == "跳过":
+            verdict, vclass, note = (("符合预期", "ok", "") if n == 0 else
+                                     ("与预检不符", "warn", "预检跳过但实际发包，请核对留证"))
+        elif pred == "空跑":
+            verdict, vclass, note = (("符合预期", "ok", "匿名态下未发包，符合空跑预测") if n == 0 else
+                                     ("与预检不符", "warn", "预检空跑但实际发包，请核对身份态"))
+        else:  # 执行 / 部分执行
+            if n > 0:
+                verdict, vclass, note = "符合预期", "ok", ""
+            elif resumed:
+                verdict, vclass, note = "续跑跳过", "mute", "断点续跑：已完成模块不重复发包"
+            else:
+                verdict, vclass, note = ("与预检不符", "warn",
+                                         "运行时未发包（熔断/链路失败/文档缺失），见「未覆盖能力」")
+        rows.append({
+            "module": m, "desc": row.get("desc", ""), "status": pred,
+            "reason": row.get("reason", ""), "requests": n, "sec": ms,
+            "verdict": verdict, "vclass": vclass, "note": note,
+        })
+    return rows
+
+
+def collect_data(result, records, rounds=None, check_plan=None, resumed=False):
     """把零散数据汇总成页面渲染所需的指标字典（供测试直接校验）。"""
     result = result or {}
     meta = result.get("meta") or {}
@@ -401,6 +449,7 @@ def collect_data(result, records, rounds=None):
     if elapsed is None:
         elapsed = sum(all_ms) / 1000.0 if all_ms else 0
 
+    cmp_rows = _build_check_compare(check_plan, result, mod_req, mod_ms, resumed)
     return {
         "meta": meta, "findings": findings, "levels": levels, "score": score,
         "plan": plan, "api_rows": api_rows, "mod_req": mod_req, "mod_ms": mod_ms,
@@ -409,13 +458,17 @@ def collect_data(result, records, rounds=None):
         "rounds": rounds or [],
         "requests": int(meta.get("requests") or 0),
         "evidence_count": len(records),
+        "check_plan": check_plan or {}, "check_rows": cmp_rows,
+        "cmp_ok": sum(1 for r in cmp_rows if r["vclass"] == "ok"),
+        "cmp_diff": sum(1 for r in cmp_rows if r["vclass"] == "warn"),
+        "resumed": resumed,
     }
 
 
 def render(result, records=None, rounds=None, module_desc=None, cfg_summary=None,
-           version="2.3", report_path=""):
+           version="2.3", report_path="", check_plan=None, resumed=False):
     """生成完整单文件 HTML 报告。"""
-    d = collect_data(result, records, rounds)
+    d = collect_data(result, records, rounds, check_plan=check_plan, resumed=resumed)
     meta = d["meta"]
     levels, plan = d["levels"], d["plan"]
     module_desc = module_desc or {}
@@ -486,6 +539,54 @@ def render(result, records=None, rounds=None, module_desc=None, cfg_summary=None
           '<div class="val">%s</div><div class="ft">%s</div></div>'
           % (color, esc(lb), esc(val), esc(ft)))
     a('</div>')
+
+    # ── 启动前预检 vs 实际执行（与 --check 同源）──
+    if d["check_rows"]:
+        a('<div class="card" style="margin-bottom:18px"><h2>启动前预检 vs 实际执行 '
+          '<span class="tag">PRECHECK</span></h2>')
+        a('<div class="hint">预检栏与 <span class="mono">python audit.py --check</span> 同源'
+          '（不发包，仅基于配置静态预测），实际栏来自本轮原始报文留证。'
+          '「执行」只代表该模块会发包，不代表一定有发现。</div>')
+        ident_map = {"ok": "认证灰盒（登录成功）", "static_token": "静态 token",
+                     "anonymous": "匿名黑盒 / 未登录"}
+        actual_ident = ident_map.get((result.get("identity") or {}).get("login"), "匿名/未登录")
+        pred_run = sum(1 for r in d["check_rows"] if r["status"] in ("执行", "部分执行"))
+        a('<div class="stat-strip">'
+          '<span class="stat-chip">预检身份态<b>%s</b></span>'
+          '<span class="stat-chip">实际身份态<b>%s</b></span>'
+          '<span class="stat-chip">预检执行/部分执行<b>%d / %d</b></span>'
+          '<span class="stat-chip">符合预期<b>%d</b></span>'
+          '<span class="stat-chip">偏差<b>%d</b></span></div>'
+          % (esc(d["check_plan"].get("identity", "—")), esc(actual_ident),
+             pred_run, len(d["check_rows"]), d["cmp_ok"], d["cmp_diff"]))
+        a('<div class="tblwrap"><table><thead><tr><th>模块</th><th>能力说明</th>'
+          '<th>预检状态</th><th>预检依据</th><th>实际发包</th><th>实际耗时</th>'
+          '<th>一致性</th></tr></thead><tbody>')
+        for r in d["check_rows"]:
+            pcls = _PST_CLASS.get(r["status"], "pst-skip")
+            vcls = "cmp-" + r["vclass"]
+            a('<tr><td class="mono">%s</td><td class="cnt">%s</td>'
+              '<td><span class="pst %s">%s</span></td><td class="cnt">%s</td>'
+              '<td class="cnt">%d 次</td><td class="cnt">%.2f s</td>'
+              '<td class="%s">%s%s</td></tr>'
+              % (esc(r["module"]), esc(r["desc"]), pcls, esc(r["status"]),
+                 esc(r["reason"] or "—"), r["requests"], r["sec"],
+                 vcls, esc(r["verdict"]),
+                 ("<br><small>%s</small>" % esc(r["note"])) if r["note"] else ""))
+        a('</tbody></table></div>')
+        if d["resumed"]:
+            a('<div class="note"><b>断点续跑：</b>本轮加载了历史结果，已完成模块不再重复发包，'
+              '故「预检执行 / 实际 0 次」属于预期，不是漏测；历史请求已计入累计请求。</div>')
+        if d["cmp_diff"]:
+            a('<div class="note"><b>存在与预检不符的模块：</b>请结合「本轮未覆盖的能力」与'
+              '「模块执行明细」核对——运行时链路失败、熔断、文档缺失或登录态变化都会造成偏差，'
+              '不应把「未发包」理解为「已测且安全」。</div>')
+        deps = d["check_plan"].get("optional_deps") or []
+        if deps:
+            a('<details style="margin-top:12px"><summary>启动前可选依赖提示</summary>'
+              '<div style="font-size:12.5px;color:var(--sub);margin-top:8px;line-height:1.9">%s</div>'
+              '</details>' % "<br>".join(esc(x) for x in deps))
+        a('</div>')
 
     # 第一行图表：风险分布 + 模块请求分布
     a('<div class="grid g-2-1">')

@@ -214,17 +214,33 @@ def _module_plan(cfg, authed_expected):
     return plan
 
 
-def print_check_plan(cfg):
-    """--check 专用：打印本轮模块预检。不发包。"""
+def build_check_plan(cfg):
+    """--check 与 HTML 报告共用的静态预检数据。不发包，返回可序列化 dict。
+
+    两者必须同源：报告头部的「启动前预检 vs 实际执行」正是拿这里的预测
+    去和本轮留证对照，避免文档口径与终端输出各写一套。
+    """
     ident, authed = _identity_hint(cfg)
-    print("\n  身份态（静态判断）: %s" % ident)
-    print("\n  ── 本轮模块预检（--check 不发包；以下为基于配置的静态预测）──")
     stat_order = {"跳过": 0, "空跑": 1, "部分执行": 2, "执行": 3}
-    for m, desc, stat, why in sorted(_module_plan(cfg, authed),
-                                     key=lambda x: stat_order.get(x[2], 9)):
-        line = "    [%s] %-18s %s" % (stat, m, desc)
-        if why:
-            line += "\n             └─ %s" % why
+    from core.optional import lines as optional_lines
+    return {
+        "identity": ident,
+        "modules": [{"module": m, "desc": desc, "status": stat, "reason": why}
+                    for m, desc, stat, why in
+                    sorted(_module_plan(cfg, authed), key=lambda x: stat_order.get(x[2], 9))],
+        "optional_deps": optional_lines(),
+    }
+
+
+def print_check_plan(cfg, plan=None):
+    """--check 专用：打印本轮模块预检。不发包。"""
+    plan = plan or build_check_plan(cfg)
+    print("\n  身份态（静态判断）: %s" % plan["identity"])
+    print("\n  ── 本轮模块预检（--check 不发包；以下为基于配置的静态预测）──")
+    for row in plan["modules"]:
+        line = "    [%s] %-18s %s" % (row["status"], row["module"], row["desc"])
+        if row["reason"]:
+            line += "\n             └─ %s" % row["reason"]
         print(line)
     print("    ────────────────────────────────────────────────────")
     print("    说明：运行时若遇链路失败/熔断/文档缺失，报告「未覆盖能力」会另列；")
@@ -354,8 +370,9 @@ def main():
         for row in opt_rows:
             print("    " + row)
 
+    check_plan = build_check_plan(cfg)
     if args.check:
-        print_check_plan(cfg)
+        print_check_plan(cfg, check_plan)
         print("\n[OK] 配置校验通过，未发出任何请求。")
         return 0
 
@@ -390,6 +407,7 @@ def main():
 
     ctx = Context(cfg, None, rfile)
     ctx.load()
+    resumed = ctx._base_requests > 0
     client = Client(cfg)
     ctx.client = client
 
@@ -560,7 +578,8 @@ def main():
             hp = html_report.render(
                 ctx.result, records, rounds,
                 module_desc=MODULE_DESC, cfg_summary=cfg.summary(),
-                version=VERSION, report_path=html_path)
+                version=VERSION, report_path=html_path,
+                check_plan=check_plan, resumed=resumed)
             with open(html_path, "w", encoding="utf-8") as f:
                 f.write(hp)
         except Exception as e:

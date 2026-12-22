@@ -37,5 +37,8 @@ jobs:
       - name: Run verdict unit tests (26 cases, zero dependencies)
         run: python tests/test_judge.py
 
+      - name: Run HTML report unit tests (19 cases, zero dependencies)
+        run: python tests/test_html_report.py
+
       - name: Pre-flight check with minimal config (must not send requests)
         run: python audit.py --config config.minimal.json --check
