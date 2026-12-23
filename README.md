@@ -365,7 +365,7 @@ D:\yudao-audit\
 
 ### bypass（路径变体绕过，默认启用）
 
-对匿名访问被拒（HTTP 401/403 或业务码 401/403）的受保护接口，用**只读 GET** 构造解析差异变体，识别「鉴权按规范路径匹配、后端路由按变体路径放行」的绕过：
+对匿名访问被拒（HTTP 401/403、业务码 401/403，或 `code=-4 / resultCode=NO_LOGIN / 未登录` 等自定义业务错误壳）的受保护接口，用**只读 GET** 构造解析差异变体，识别「鉴权按规范路径匹配、后端路由按变体路径放行」的绕过：
 
 | 字段 | 说明 | 默认值 |
 |---|---|---|
@@ -436,7 +436,7 @@ python -m pip install "wapiti3==3.0.4"
 
 **推荐执行顺序**：`api_discovery`（前端 JS 挖路径）和 `swagger_cases`（文档生成用例）要放在 `api_probe` / `method_auth` / `bypass` / `param_fuzz` 之前——后四者会消费前两者的产出；`bypass` 优先使用 `api_probe` 判定为 gated 的接口；`ext_wapiti` 是独立外接进程，不依赖模块顺序；`session_security` 的登出测试在模块末尾会自动重新登录，因此放在 `storage` / `nuclei` 之前也安全。默认配置已经排好序。
 
-**防守验证矩阵（以攻代防）**：`core/defense.py` 在扫描过程中只做"归类"不发包：把攻击/探测类模块（`auth` / `api_probe` / `method_auth` / `bypass` / `idor` / `cross_account` / `param_fuzz` / `session_security` / `storage` / `attack_path`）经客户端发出的每次请求，按目标返回的防守动作归为 401/403/429/跳转登录/404/参数被拒/放行 2xx/5xx/未送达，并区分**匿名请求**与**登录态探测**。它回答的不是"有没有漏洞"，而是"防线有没有反应、反应得对不对"：匿名拦截率才是无凭据攻击者面对的真实强度；「放行」只代表请求到达业务，不等于漏洞；5xx 与未送达（status=0）绝不算防守生效。结果写入 `result.defense_matrix`，并在 Markdown 与 HTML 报告的「防守验证矩阵」章节展示。
+**防守验证矩阵（以攻代防）**：`core/defense.py` 在扫描过程中只做"归类"不发包：把攻击/探测类模块（`auth` / `api_probe` / `method_auth` / `bypass` / `idor` / `cross_account` / `param_fuzz` / `session_security` / `storage` / `attack_path`）经客户端发出的每次请求，按目标返回的防守动作归为 401/403/429/跳转登录/404/参数被拒/放行 2xx/5xx/未送达，并区分**匿名请求**与**登录态探测**；HTTP 200 内以自定义业务错误壳表达未登录/无权限的（如 `code=-4 / resultCode=NO_LOGIN / 未登录`）同样识别为明确拦截，不会误算成放行。它回答的不是"有没有漏洞"，而是"防线有没有反应、反应得对不对"：匿名拦截率才是无凭据攻击者面对的真实强度；「放行」只代表请求到达业务，不等于漏洞；5xx 与未送达（status=0）绝不算防守生效。结果写入 `result.defense_matrix`，并在 Markdown 与 HTML 报告的「防守验证矩阵」章节展示。
 
 **CSRF 为什么默认不判**：判定逻辑是"带 `Origin`、不带 token 的写请求若成功，说明缺 CSRF 防护"。这要求探针打在一个**本来需要鉴权**的写接口上。早期的实现拿 `logout_path` 当探针，而登出接口天然匿名——于是必然得出"无 token 也能调用"，这是个必然误报（芋道基线里的 SESS-04 就是这么来的，已修）。现在要求显式配置 `session.csrf_path`（例如 `/admin-api/system/user/create`），没配就在报告「安全项」里写明未验证。
 

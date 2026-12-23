@@ -6,7 +6,8 @@
 
 归类原则（全部基于可观测的状态码与响应形态，不做语义猜测）：
   - 明确拦截：401 未认证 / 403 权限拒绝 / 429 限流 / 被重定向到登录页；
-  - 业务码拒绝：HTTP 200 但 JSON 业务码为 401/403/429（国内平台常见包装）；
+  - 业务码拒绝：HTTP 200 但 JSON 业务码为 401/403/429（国内平台常见包装），
+    或自定义错误壳内明确给出「未登录 / NO_LOGIN / 无权限 / Forbidden」等业务拒绝语义；
   - 未暴露：404；
   - 请求被拒：400/405/415 等参数或方法级拒绝；
   - 放行：2xx 且非错误包装 —— 只说明请求到达业务，不等于漏洞（是否漏洞以 findings 为准）；
@@ -46,6 +47,11 @@ BLOCKED_KEYS = ("unauth", "forbidden", "rate", "login_redirect")
 
 _LOGIN_WORDS = ("login", "signin", "sign-in", "sign_in", "passport", "sso",
                 "cas/login", "auth/login", "authorize")
+_AUTH_WORDS = ("未登录", "请登录", "请先登录", "需要登录", "登录失效", "登录超时",
+               "no_login", "not_login", "not logged in", "unauthorized",
+               "authentication required", "login required")
+_FORBID_WORDS = ("无权限", "没有权限", "没有该操作权限", "权限不足", "拒绝访问",
+                 "forbidden", "permission denied", "access denied")
 
 
 def _biz_code(j):
@@ -80,6 +86,35 @@ def _looks_login_page(r):
     return False
 
 
+def denial_kind(r):
+    """识别 HTTP 200 业务壳内的未认证 / 权限拒绝。
+
+    部分平台（如 Springfox/Spring Boot 二开）用自定义业务码表达未登录，
+    例如 {"code":-4,"resultCode":"NO_LOGIN","message":"您未登录","success":false}，
+    并不返回 401/403。只检查明确的错误壳字段，避免把业务数据误判为拦截。
+    返回 "unauth" / "forbidden" / None。
+    """
+    j = (r or {}).get("json")
+    if not isinstance(j, dict):
+        return None
+    c = _biz_code(j)
+    rc = str(j.get("resultCode") or j.get("errorCode") or j.get("status") or "").lower()
+    err_shell = ((c is not None and c not in (0, 200))
+                 or j.get("success") is False
+                 or bool(j.get("error"))
+                 or any(w in rc for w in ("no_login", "not_login", "unauth", "forbidden", "login")))
+    if not err_shell:
+        return None
+    blob = " ".join(str(j.get(k) or "") for k in (
+        "message", "msg", "resultCode", "errorCode", "error", "errmsg", "detail"
+    )).lower()
+    if any(w in blob for w in _AUTH_WORDS):
+        return "unauth"
+    if any(w in blob for w in _FORBID_WORDS):
+        return "forbidden"
+    return None
+
+
 def outcome_of(r):
     """把一次响应归为一种防守动作。"""
     r = r or {}
@@ -110,6 +145,9 @@ def outcome_of(r):
             return "forbidden"
         if c == 429:
             return "rate"
+        dk = denial_kind(r)
+        if dk:
+            return dk
         return "passed"
     return "other"
 

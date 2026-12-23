@@ -122,6 +122,20 @@ def test_bypass_data_detection():
     assert _looks_like_data(_r(200, text='<input type="password">')) is False
 
 
+def test_outcome_custom_error_shell_denial():
+    # 实战目标：HTTP 200 + code=-4 / resultCode=NO_LOGIN / 未登录，不是 401/403
+    no_login = _r(200, {"code": -4, "resultCode": "NO_LOGIN", "message": "未登录", "success": False})
+    assert defense.outcome_of(no_login) == "unauth"
+    assert _is_reject(no_login) is True
+    assert _looks_like_data(no_login) is False
+    assert defense.outcome_of(_r(200, {"code": -4, "msg": "无权限"})) == "forbidden"
+    assert _is_reject(_r(200, {"resultCode": "NO_LOGIN"})) is True
+    # 成功响应里即使出现"未登录"字样也不得误判为拦截
+    ok = _r(200, {"code": 0, "data": {"list": [{"tip": "未登录用户可见"}]}})
+    assert defense.outcome_of(ok) == "passed"
+    assert _is_reject(ok) is False
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

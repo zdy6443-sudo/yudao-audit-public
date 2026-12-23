@@ -15,10 +15,11 @@
 - 新增配置段 `bypass.*` 与 `ext_wapiti.*`；示例配置与 `tests/config.mock_full.json` 同步加入 `bypass`。
 - `tests/mock_server.py` 植入 `.json` 后缀绕过场景（`/admin-api/system/user/get.json` 匿名返回数据），供 bypass 模块回归。
 - Golden 期望集升级：mock `21` 项（新增 `BYP-01` 高危）/ `239` 请求 / `148` 覆盖接口；generic 仍 `11` 项（不变）/ `194` 请求 / `108` 覆盖接口（新增 bypass 受保护接口探测但 SPA 回退不误报）。
+- **实战修正（2026-12-23 匿名复测）**：`core/defense.py` 新增 `denial_kind()`，识别 `HTTP 200 + code=-4 / resultCode=NO_LOGIN / 未登录` 这类自定义业务错误壳；`modules/bypass.py` 复用同一判定。此前目标若不用 401/403 表达未登录，防守矩阵会把拦截误算放行、绕过模块因找不到受保护接口而整段跳过。成功响应不误判；补单测 1 项，双 golden 回归不变。
 
 ### 测试
 - 新增 `tests/test_defense.py`（9 项：防守动作归类、业务码包装、匿名/登录态拆分、变体路径、绕过判定正反例）与 `tests/test_exttools.py`（7 项：Wapiti 报告解析/去重/等级映射/不转载凭据、子进程调用超时、模块注册与预检）。
-- 全量单测 82 项（判定 26、HTML 26、检测器 8、续跑 3、未覆盖 3、防守/绕过 9、外接引擎 7）；CI 增加对应步骤；双 golden 比对通过。
+- 全量单测 83 项（判定 26、HTML 26、检测器 8、续跑 3、未覆盖 3、防守/绕过 10、外接引擎 7）；CI 增加对应步骤；双 golden 比对通过。
 
 ## 2.4（2026-12-22）
 

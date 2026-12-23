@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """鉴权绕过对抗矩阵（解析差异）：只读 GET 探测「鉴权看规范路径、后端按变体路径处理」。
 
-对匿名访问被拒绝（401/403 或业务码拒绝）的受保护接口，构造常见解析差异变体：
+对匿名访问被拒绝（401/403 或业务码 / 业务错误壳拒绝）的受保护接口，构造常见解析差异变体：
 末尾斜杠、.json 后缀、;.json 矩阵参数、双斜杠、/./ 段、首段大小写；
 任一 2xx 且返回非空 JSON 业务数据，即判定为鉴权绕过（BYP-01）。
 
@@ -15,6 +15,7 @@ import re
 
 from .base import BaseModule
 from core.client import code, short
+from core.defense import denial_kind
 from core.findings import Finding
 
 VARIANT_LABEL = {
@@ -58,9 +59,11 @@ def _variant_path(name, path):
 
 
 def _is_reject(r):
-    """规范路径匿名访问是否被明确拒绝：HTTP 401/403 或业务码 401/403。"""
+    """规范路径匿名访问是否被明确拒绝：HTTP 401/403、业务码 401/403 或业务错误壳拒绝。"""
     st = int((r or {}).get("status") or 0)
     if st in (401, 403):
+        return True
+    if denial_kind(r):
         return True
     c = code(r or {})
     if isinstance(c, bool):
